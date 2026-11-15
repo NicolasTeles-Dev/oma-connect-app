@@ -28,16 +28,6 @@ class DiscoveredComputer {
   }
 }
 
-class PairingChallenge {
-  const PairingChallenge({
-    required this.computerName,
-    required this.code,
-  });
-
-  final String computerName;
-  final String code;
-}
-
 class DiscoveryService {
   static const discoveryPort = 45454;
   static const announcementType = 'oma.announce';
@@ -116,52 +106,11 @@ class DiscoveryService {
     return completer.future;
   }
 
-  Future<PairingChallenge> requestPairing(DiscoveredComputer computer) async {
+  /// Requests pairing and waits for the user to approve this device on the
+  /// computer. The socket remains open while the desktop approval is pending.
+  Future<String> pair(DiscoveredComputer computer) async {
     final socket = await Socket.connect(computer.address, computer.port);
-    final completer = Completer<PairingChallenge>();
-    var buffer = '';
-
-    socket.listen(
-      (data) {
-        buffer += utf8.decode(data);
-        final messages = buffer.split('\n');
-        buffer = messages.removeLast();
-
-        for (final rawMessage in messages) {
-          if (rawMessage.trim().isEmpty) continue;
-          final message = jsonDecode(rawMessage) as Map<String, dynamic>;
-          if (message['type'] == 'oma.pair.challenge') {
-            completer.complete(
-              PairingChallenge(
-                computerName: message['computerName'] as String? ?? computer.name,
-                code: message['code'] as String? ?? '',
-              ),
-            );
-            socket.destroy();
-            return;
-          }
-        }
-      },
-      onError: (Object error, StackTrace stackTrace) {
-        if (!completer.isCompleted) completer.completeError(error, stackTrace);
-      },
-    );
-
-    socket.write('${jsonEncode({
-      'type': 'oma.pair.request',
-      'version': 1,
-      'device': {'name': 'Oma Connect mobile app'},
-    })}\n');
-
-    return completer.future.timeout(const Duration(seconds: 5));
-  }
-
-  Future<void> confirmPairing(
-    DiscoveredComputer computer,
-    String code,
-  ) async {
-    final socket = await Socket.connect(computer.address, computer.port);
-    final completer = Completer<void>();
+    final completer = Completer<String>();
     var buffer = '';
 
     socket.listen(
@@ -174,7 +123,7 @@ class DiscoveryService {
           if (rawMessage.trim().isEmpty) continue;
           final message = jsonDecode(rawMessage) as Map<String, dynamic>;
           if (message['type'] == 'oma.pair.accepted') {
-            completer.complete();
+            completer.complete(message['token'] as String? ?? '');
             socket.destroy();
             return;
           }
@@ -193,17 +142,17 @@ class DiscoveryService {
     );
 
     socket.write('${jsonEncode({
-      'type': 'oma.pair.confirm',
+      'type': 'oma.pair.request',
       'version': 1,
-      'code': code,
-      'device': {'name': 'Oma Connect mobile app', 'platform': 'linux'},
+      'device': {'name': 'Oma Connect mobile app'},
     })}\n');
 
-    return completer.future.timeout(const Duration(seconds: 5));
+    return completer.future.timeout(const Duration(seconds: 120));
   }
 
   Future<void> sendHeartbeat(
     DiscoveredComputer computer, {
+    required String token,
     required int battery,
     required bool charging,
   }) async {
@@ -211,6 +160,7 @@ class DiscoveryService {
     socket.write('${jsonEncode({
       'type': 'oma.heartbeat',
       'version': 1,
+      'token': token,
       'device': {
         'name': 'Oma Connect mobile app',
         'platform': Platform.operatingSystem,

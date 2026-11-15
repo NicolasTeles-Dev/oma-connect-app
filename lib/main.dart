@@ -50,9 +50,9 @@ class _PairingPageState extends State<PairingPage> {
   String? _searchError;
   List<DiscoveredComputer> _computers = const [];
   DiscoveredComputer? _pairingTarget;
-  String? _pairingCode;
   bool _pairingConfirmed = false;
-  bool _isConfirming = false;
+  bool _isWaitingForApproval = false;
+  String? _authToken;
   Timer? _heartbeatTimer;
   final Battery _battery = Battery();
   final DiscoveryService _discoveryService = DiscoveryService();
@@ -82,31 +82,18 @@ class _PairingPageState extends State<PairingPage> {
   Future<void> _requestPairing(DiscoveredComputer computer) async {
     setState(() {
       _pairingTarget = computer;
-      _pairingCode = null;
       _pairingConfirmed = false;
+      _isWaitingForApproval = true;
       _searchError = null;
     });
 
     try {
-      final challenge = await _discoveryService.requestPairing(computer);
+      _authToken = await _discoveryService.pair(computer);
       if (!mounted) return;
-      setState(() => _pairingCode = challenge.code);
-    } on Object catch (error) {
-      if (!mounted) return;
-      setState(() => _searchError = 'Pairing failed: $error');
-    }
-  }
-
-  Future<void> _confirmPairing() async {
-    final computer = _pairingTarget;
-    final code = _pairingCode;
-    if (computer == null || code == null || _isConfirming) return;
-
-    setState(() => _isConfirming = true);
-    try {
-      await _discoveryService.confirmPairing(computer, code);
-      if (!mounted) return;
-      setState(() => _pairingConfirmed = true);
+      setState(() {
+        _pairingConfirmed = true;
+        _isWaitingForApproval = false;
+      });
       _heartbeatTimer?.cancel();
       _heartbeatTimer = Timer.periodic(
         const Duration(seconds: 10),
@@ -115,21 +102,27 @@ class _PairingPageState extends State<PairingPage> {
       await _sendHeartbeat();
     } on Object catch (error) {
       if (!mounted) return;
-      setState(() => _searchError = 'Confirmation failed: $error');
+      setState(() {
+        _isWaitingForApproval = false;
+        _searchError = 'Pairing failed: $error';
+      });
     } finally {
-      if (!mounted) return;
-      setState(() => _isConfirming = false);
+      if (mounted && !_pairingConfirmed) {
+        setState(() => _isWaitingForApproval = false);
+      }
     }
   }
 
   Future<void> _sendHeartbeat() async {
     final computer = _pairingTarget;
-    if (computer == null || !_pairingConfirmed) return;
+    final token = _authToken;
+    if (computer == null || token == null || !_pairingConfirmed) return;
     try {
       final battery = await _battery.batteryLevel;
       final batteryState = await _battery.batteryState;
       await _discoveryService.sendHeartbeat(
         computer,
+        token: token,
         battery: battery,
         charging: batteryState == BatteryState.charging ||
             batteryState == BatteryState.full,
@@ -166,7 +159,7 @@ class _PairingPageState extends State<PairingPage> {
                   size: 72,
                   color: colors.primary,
                 ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 16),
                 Text(
                   'No device connected',
                   textAlign: TextAlign.center,
@@ -235,34 +228,24 @@ class _PairingPageState extends State<PairingPage> {
                       ),
                     ),
                 ],
-                if (_pairingTarget != null && _pairingCode != null) ...[
+                if (_pairingTarget != null) ...[
                   const SizedBox(height: 24),
                   Card(
                     child: ListTile(
-                      leading: const Icon(Icons.key_outlined),
+                      leading: Icon(
+                        _pairingConfirmed
+                            ? Icons.verified_outlined
+                            : Icons.hourglass_top_outlined,
+                      ),
                       title: Text('Pair with ${_pairingTarget!.name}'),
                       subtitle: Text(
                         _pairingConfirmed
                             ? 'Pairing confirmed'
-                            : 'Confirmation code: ${_pairingCode!}',
+                            : 'Waiting for approval on the computer',
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                     ),
                   ),
-                  if (!_pairingConfirmed)
-                    FilledButton.icon(
-                      onPressed: _isConfirming ? null : _confirmPairing,
-                      icon: _isConfirming
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.check),
-                      label: Text(
-                        _isConfirming ? 'Confirming…' : 'Confirm pairing',
-                      ),
-                    ),
                 ],
                 if (!_isSearching && _searchError == null && _computers.isEmpty) ...[
                   const SizedBox(height: 24),
@@ -276,8 +259,8 @@ class _PairingPageState extends State<PairingPage> {
                 ],
                 const SizedBox(height: 24),
                 Text(
-                  _pairingCode != null
-                      ? 'Enter this code on the computer to confirm pairing.'
+                  _isWaitingForApproval
+                      ? 'Approve this device from the Oma Connect panel on your computer.'
                       : _computers.isNotEmpty
                           ? 'Select a computer to start pairing.'
                           : 'No computer has answered yet. Make sure the Oma Connect service is running.',
