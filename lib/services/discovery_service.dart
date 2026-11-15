@@ -28,6 +28,16 @@ class DiscoveredComputer {
   }
 }
 
+class PairingChallenge {
+  const PairingChallenge({
+    required this.computerName,
+    required this.code,
+  });
+
+  final String computerName;
+  final String code;
+}
+
 class DiscoveryService {
   static const discoveryPort = 45454;
   static const announcementType = 'oma.announce';
@@ -91,5 +101,90 @@ class DiscoveryService {
 
     timer = Timer(timeout, finish);
     return completer.future;
+  }
+
+  Future<PairingChallenge> requestPairing(DiscoveredComputer computer) async {
+    final socket = await Socket.connect(computer.address, computer.port);
+    final completer = Completer<PairingChallenge>();
+    var buffer = '';
+
+    socket.listen(
+      (data) {
+        buffer += utf8.decode(data);
+        final messages = buffer.split('\n');
+        buffer = messages.removeLast();
+
+        for (final rawMessage in messages) {
+          if (rawMessage.trim().isEmpty) continue;
+          final message = jsonDecode(rawMessage) as Map<String, dynamic>;
+          if (message['type'] == 'oma.pair.challenge') {
+            completer.complete(
+              PairingChallenge(
+                computerName: message['computerName'] as String? ?? computer.name,
+                code: message['code'] as String? ?? '',
+              ),
+            );
+            socket.destroy();
+            return;
+          }
+        }
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        if (!completer.isCompleted) completer.completeError(error, stackTrace);
+      },
+    );
+
+    socket.write('${jsonEncode({
+      'type': 'oma.pair.request',
+      'version': 1,
+      'device': {'name': 'Oma Connect mobile app'},
+    })}\n');
+
+    return completer.future.timeout(const Duration(seconds: 5));
+  }
+
+  Future<void> confirmPairing(
+    DiscoveredComputer computer,
+    String code,
+  ) async {
+    final socket = await Socket.connect(computer.address, computer.port);
+    final completer = Completer<void>();
+    var buffer = '';
+
+    socket.listen(
+      (data) {
+        buffer += utf8.decode(data);
+        final messages = buffer.split('\n');
+        buffer = messages.removeLast();
+
+        for (final rawMessage in messages) {
+          if (rawMessage.trim().isEmpty) continue;
+          final message = jsonDecode(rawMessage) as Map<String, dynamic>;
+          if (message['type'] == 'oma.pair.accepted') {
+            completer.complete();
+            socket.destroy();
+            return;
+          }
+          if (message['type'] == 'oma.pair.rejected') {
+            completer.completeError(
+              StateError(message['reason'] as String? ?? 'Pairing rejected'),
+            );
+            socket.destroy();
+            return;
+          }
+        }
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        if (!completer.isCompleted) completer.completeError(error, stackTrace);
+      },
+    );
+
+    socket.write('${jsonEncode({
+      'type': 'oma.pair.confirm',
+      'version': 1,
+      'code': code,
+    })}\n');
+
+    return completer.future.timeout(const Duration(seconds: 5));
   }
 }

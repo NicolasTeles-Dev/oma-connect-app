@@ -46,6 +46,10 @@ class _PairingPageState extends State<PairingPage> {
   bool _isSearching = false;
   String? _searchError;
   List<DiscoveredComputer> _computers = const [];
+  DiscoveredComputer? _pairingTarget;
+  String? _pairingCode;
+  bool _pairingConfirmed = false;
+  bool _isConfirming = false;
   final DiscoveryService _discoveryService = DiscoveryService();
 
   Future<void> _searchForComputers() async {
@@ -67,6 +71,43 @@ class _PairingPageState extends State<PairingPage> {
     } finally {
       if (!mounted) return;
       setState(() => _isSearching = false);
+    }
+  }
+
+  Future<void> _requestPairing(DiscoveredComputer computer) async {
+    setState(() {
+      _pairingTarget = computer;
+      _pairingCode = null;
+      _pairingConfirmed = false;
+      _searchError = null;
+    });
+
+    try {
+      final challenge = await _discoveryService.requestPairing(computer);
+      if (!mounted) return;
+      setState(() => _pairingCode = challenge.code);
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() => _searchError = 'Pairing failed: $error');
+    }
+  }
+
+  Future<void> _confirmPairing() async {
+    final computer = _pairingTarget;
+    final code = _pairingCode;
+    if (computer == null || code == null || _isConfirming) return;
+
+    setState(() => _isConfirming = true);
+    try {
+      await _discoveryService.confirmPairing(computer, code);
+      if (!mounted) return;
+      setState(() => _pairingConfirmed = true);
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() => _searchError = 'Confirmation failed: $error');
+    } finally {
+      if (!mounted) return;
+      setState(() => _isConfirming = false);
     }
   }
 
@@ -152,10 +193,40 @@ class _PairingPageState extends State<PairingPage> {
                   for (final computer in _computers)
                     Card(
                       child: ListTile(
+                        onTap: () => _requestPairing(computer),
                         leading: const Icon(Icons.computer_outlined),
                         title: Text(computer.name),
                         subtitle: Text(computer.address.address),
                         trailing: const Icon(Icons.chevron_right),
+                      ),
+                    ),
+                ],
+                if (_pairingTarget != null && _pairingCode != null) ...[
+                  const SizedBox(height: 24),
+                  Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.key_outlined),
+                      title: Text('Pair with ${_pairingTarget!.name}'),
+                      subtitle: Text(
+                        _pairingConfirmed
+                            ? 'Pairing confirmed'
+                            : 'Confirmation code: ${_pairingCode!}',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                  ),
+                  if (!_pairingConfirmed)
+                    FilledButton.icon(
+                      onPressed: _isConfirming ? null : _confirmPairing,
+                      icon: _isConfirming
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.check),
+                      label: Text(
+                        _isConfirming ? 'Confirming…' : 'Confirm pairing',
                       ),
                     ),
                 ],
@@ -171,9 +242,11 @@ class _PairingPageState extends State<PairingPage> {
                 ],
                 const SizedBox(height: 24),
                 Text(
-                  _computers.isNotEmpty
-                      ? 'Select a computer to start pairing.'
-                      : 'No computer has answered yet. Make sure the Oma Connect service is running.',
+                  _pairingCode != null
+                      ? 'Enter this code on the computer to confirm pairing.'
+                      : _computers.isNotEmpty
+                          ? 'Select a computer to start pairing.'
+                          : 'No computer has answered yet. Make sure the Oma Connect service is running.',
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: colors.onSurfaceVariant,
