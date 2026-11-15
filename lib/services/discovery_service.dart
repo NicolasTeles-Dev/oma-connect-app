@@ -171,4 +171,53 @@ class DiscoveryService {
     await socket.flush();
     await socket.close();
   }
+
+  Future<void> requestAction(
+    DiscoveredComputer computer, {
+    required String token,
+    required String action,
+  }) async {
+    final socket = await Socket.connect(computer.address, computer.port);
+    final completer = Completer<void>();
+    var buffer = '';
+    final requestId = DateTime.now().microsecondsSinceEpoch.toString();
+
+    socket.listen(
+      (data) {
+        buffer += utf8.decode(data);
+        final messages = buffer.split('\n');
+        buffer = messages.removeLast();
+        for (final rawMessage in messages) {
+          if (rawMessage.trim().isEmpty) continue;
+          final message = jsonDecode(rawMessage) as Map<String, dynamic>;
+          if (message['type'] != 'oma.action.response' ||
+              message['requestId'] != requestId) {
+            continue;
+          }
+          if (message['ok'] == true) {
+            completer.complete();
+          } else {
+            completer.completeError(
+              StateError(message['error'] as String? ?? 'Action failed'),
+            );
+          }
+          socket.destroy();
+          return;
+        }
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        if (!completer.isCompleted) completer.completeError(error, stackTrace);
+      },
+    );
+
+    socket.write('${jsonEncode({
+      'type': 'oma.action.request',
+      'version': 1,
+      'requestId': requestId,
+      'token': token,
+      'action': action,
+    })}\n');
+
+    return completer.future.timeout(const Duration(seconds: 5));
+  }
 }

@@ -10,6 +10,91 @@ void main() {
   runApp(const OmaConnectApp());
 }
 
+class ConnectedComputerPage extends StatelessWidget {
+  const ConnectedComputerPage({
+    super.key,
+    required this.computer,
+    required this.isLocking,
+    required this.onRefresh,
+    required this.onLock,
+    required this.onForget,
+  });
+
+  final DiscoveredComputer computer;
+  final bool isLocking;
+  final Future<void> Function() onRefresh;
+  final Future<void> Function() onLock;
+  final Future<void> Function() onForget;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Oma Connect')),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(24, 32, 24, 32),
+          children: [
+            Icon(Icons.computer_outlined, size: 72, color: colors.primary),
+            const SizedBox(height: 16),
+            Text(
+              computer.name,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Connected',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                    color: colors.primary,
+                  ),
+            ),
+            const SizedBox(height: 32),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.computer_outlined),
+                title: Text(computer.name),
+                subtitle: Text(computer.address.address),
+                trailing: const Icon(Icons.verified_outlined),
+              ),
+            ),
+            const SizedBox(height: 24),
+            Text(
+              'Actions',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: onRefresh,
+              icon: const Icon(Icons.sync),
+              label: const Text('Refresh connection'),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: isLocking ? null : onLock,
+              icon: isLocking
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.lock_outline),
+              label: Text(isLocking ? 'Locking computer…' : 'Lock computer'),
+            ),
+            const SizedBox(height: 24),
+            OutlinedButton.icon(
+              onPressed: onForget,
+              icon: const Icon(Icons.link_off),
+              label: const Text('Forget computer'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class OmaConnectApp extends StatelessWidget {
   const OmaConnectApp({super.key});
 
@@ -53,6 +138,7 @@ class _PairingPageState extends State<PairingPage> {
   DiscoveredComputer? _pairingTarget;
   bool _pairingConfirmed = false;
   bool _isWaitingForApproval = false;
+  bool _isLockingComputer = false;
   String? _authToken;
   bool _reconnectInProgress = false;
   Timer? _heartbeatTimer;
@@ -240,6 +326,31 @@ class _PairingPageState extends State<PairingPage> {
     });
   }
 
+  Future<void> _lockComputer() async {
+    final computer = _pairingTarget;
+    final token = _authToken;
+    if (computer == null || token == null || _isLockingComputer) return;
+    setState(() => _isLockingComputer = true);
+    try {
+      await _discoveryService.requestAction(
+        computer,
+        token: token,
+        action: 'lock.screen',
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Computer locked')),
+      );
+    } on Object catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not lock computer: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => _isLockingComputer = false);
+    }
+  }
+
   @override
   void dispose() {
     _heartbeatTimer?.cancel();
@@ -248,6 +359,17 @@ class _PairingPageState extends State<PairingPage> {
 
   @override
   Widget build(BuildContext context) {
+    final connectedComputer = _pairingTarget;
+    if (_pairingConfirmed && connectedComputer != null) {
+      return ConnectedComputerPage(
+        computer: connectedComputer,
+        isLocking: _isLockingComputer,
+        onRefresh: _sendHeartbeat,
+        onLock: _lockComputer,
+        onForget: _forgetPairing,
+      );
+    }
+
     final colors = Theme.of(context).colorScheme;
 
     return Scaffold(
@@ -269,24 +391,19 @@ class _PairingPageState extends State<PairingPage> {
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  _pairingConfirmed && _pairingTarget != null
-                      ? 'Connected to ${_pairingTarget!.name}'
-                      : 'No device connected',
+                  'No device connected',
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.headlineSmall,
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  _pairingConfirmed
-                      ? 'Your phone is connected and ready for actions.'
-                      : 'Pair this phone with an Omarchy computer to share information and actions.',
+                  'Pair this phone with an Omarchy computer to share information and actions.',
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                         color: colors.onSurfaceVariant,
                       ),
                 ),
-                if (!_pairingConfirmed) ...[
-                  const SizedBox(height: 32),
+                const SizedBox(height: 32),
                   Card(
                     child: SwitchListTile.adaptive(
                       value: _pairingEnabled,
@@ -301,7 +418,7 @@ class _PairingPageState extends State<PairingPage> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 16),
+                const SizedBox(height: 16),
                   FilledButton.icon(
                     onPressed: _pairingEnabled ? _searchForComputers : null,
                     icon: _isSearching
@@ -315,30 +432,6 @@ class _PairingPageState extends State<PairingPage> {
                       _isSearching ? 'Searching…' : 'Search for computers',
                     ),
                   ),
-                ],
-                if (_pairingConfirmed && _pairingTarget != null) ...[
-                  const SizedBox(height: 32),
-                  Card(
-                    child: ListTile(
-                      leading: const Icon(Icons.computer_outlined),
-                      title: Text(_pairingTarget!.name),
-                      subtitle: Text(_pairingTarget!.address.address),
-                      trailing: const Icon(Icons.verified_outlined),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  FilledButton.icon(
-                    onPressed: _sendHeartbeat,
-                    icon: const Icon(Icons.sync),
-                    label: const Text('Refresh connection'),
-                  ),
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    onPressed: _forgetPairing,
-                    icon: const Icon(Icons.link_off),
-                    label: const Text('Forget computer'),
-                  ),
-                ],
                 if (_searchError != null) ...[
                   const SizedBox(height: 16),
                   Text(
@@ -347,7 +440,7 @@ class _PairingPageState extends State<PairingPage> {
                     style: TextStyle(color: colors.error),
                   ),
                 ],
-                if (!_pairingConfirmed && !_isSearching && _searchError == null && _computers.isNotEmpty) ...[
+                if (!_isSearching && _searchError == null && _computers.isNotEmpty) ...[
                   const SizedBox(height: 24),
                   Text(
                     'Computers found',
@@ -365,26 +458,22 @@ class _PairingPageState extends State<PairingPage> {
                       ),
                     ),
                 ],
-                if (!_pairingConfirmed && _pairingTarget != null) ...[
+                if (_pairingTarget != null) ...[
                   const SizedBox(height: 24),
                   Card(
                     child: ListTile(
                       leading: Icon(
-                        _pairingConfirmed
-                            ? Icons.verified_outlined
-                            : Icons.hourglass_top_outlined,
+                        Icons.hourglass_top_outlined,
                       ),
                       title: Text('Pair with ${_pairingTarget!.name}'),
                       subtitle: Text(
-                        _pairingConfirmed
-                            ? 'Pairing confirmed'
-                            : 'Waiting for approval on the computer',
+                        'Waiting for approval on the computer',
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                     ),
                   ),
                 ],
-                if (!_pairingConfirmed && !_isSearching && _searchError == null && _computers.isEmpty) ...[
+                if (!_isSearching && _searchError == null && _computers.isEmpty) ...[
                   const SizedBox(height: 24),
                   Text(
                     'No computers found on this network yet.',
@@ -394,8 +483,7 @@ class _PairingPageState extends State<PairingPage> {
                         ),
                   ),
                 ],
-                if (!_pairingConfirmed) ...[
-                  const SizedBox(height: 24),
+                const SizedBox(height: 24),
                   Text(
                     _isWaitingForApproval
                         ? 'Approve this device from the Oma Connect panel on your computer.'
@@ -407,7 +495,6 @@ class _PairingPageState extends State<PairingPage> {
                           color: colors.onSurfaceVariant,
                         ),
                   ),
-                ],
               ],
             ),
           ),
