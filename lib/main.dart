@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:battery_plus/battery_plus.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'services/discovery_service.dart';
 
 void main() {
@@ -53,9 +54,60 @@ class _PairingPageState extends State<PairingPage> {
   bool _pairingConfirmed = false;
   bool _isWaitingForApproval = false;
   String? _authToken;
+  bool _reconnectInProgress = false;
   Timer? _heartbeatTimer;
   final Battery _battery = Battery();
   final DiscoveryService _discoveryService = DiscoveryService();
+
+  @override
+  void initState() {
+    super.initState();
+    _restorePairing();
+  }
+
+  Future<void> _restorePairing() async {
+    final preferences = await SharedPreferences.getInstance();
+    final id = preferences.getString('paired.computerId');
+    final name = preferences.getString('paired.computerName');
+    final address = preferences.getString('paired.address');
+    final port = preferences.getInt('paired.port');
+    final token = preferences.getString('paired.token');
+    if (id == null || name == null || address == null || port == null || token == null) {
+      return;
+    }
+
+    final computer = DiscoveredComputer(
+      id: id,
+      name: name,
+      address: InternetAddress(address),
+      port: port,
+    );
+    if (!mounted) return;
+    setState(() {
+      _pairingTarget = computer;
+      _authToken = token;
+      _pairingConfirmed = true;
+    });
+    _startHeartbeat();
+    await _sendHeartbeat();
+  }
+
+  void _startHeartbeat() {
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = Timer.periodic(
+      const Duration(seconds: 10),
+      (_) => _sendHeartbeat(),
+    );
+  }
+
+  Future<void> _savePairing(DiscoveredComputer computer, String token) async {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setString('paired.computerId', computer.id);
+    await preferences.setString('paired.computerName', computer.name);
+    await preferences.setString('paired.address', computer.address.address);
+    await preferences.setInt('paired.port', computer.port);
+    await preferences.setString('paired.token', token);
+  }
 
   Future<void> _searchForComputers() async {
     if (_isSearching) return;
@@ -89,16 +141,13 @@ class _PairingPageState extends State<PairingPage> {
 
     try {
       _authToken = await _discoveryService.pair(computer);
+      await _savePairing(computer, _authToken!);
       if (!mounted) return;
       setState(() {
         _pairingConfirmed = true;
         _isWaitingForApproval = false;
       });
-      _heartbeatTimer?.cancel();
-      _heartbeatTimer = Timer.periodic(
-        const Duration(seconds: 10),
-        (_) => _sendHeartbeat(),
-      );
+      _startHeartbeat();
       await _sendHeartbeat();
     } on Object catch (error) {
       if (!mounted) return;
@@ -128,7 +177,35 @@ class _PairingPageState extends State<PairingPage> {
             batteryState == BatteryState.full,
       );
     } on Object {
-      // The next heartbeat can recover from a temporary network interruption.
+      // A DHCP change can invalidate the saved address. Rediscover the same
+      // computer and retry with its current address.
+      await _rediscoverPairedComputer();
+    }
+  }
+
+  Future<void> _rediscoverPairedComputer() async {
+    if (_reconnectInProgress || _pairingTarget == null) return;
+    _reconnectInProgress = true;
+    try {
+      final computers = await _discoveryService.discover(
+        timeout: const Duration(seconds: 1),
+      );
+      final current = _pairingTarget;
+      DiscoveredComputer? match;
+      for (final computer in computers) {
+        if (computer.id == current?.id) {
+          match = computer;
+          break;
+        }
+      }
+      if (match == null || !mounted) return;
+      setState(() => _pairingTarget = match);
+      if (_authToken != null) await _savePairing(match, _authToken!);
+      await _sendHeartbeat();
+    } on Object {
+      // The next scheduled heartbeat will retry discovery.
+    } finally {
+      _reconnectInProgress = false;
     }
   }
 
@@ -161,7 +238,9 @@ class _PairingPageState extends State<PairingPage> {
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  'No device connected',
+                  _pairingConfirmed && _pairingTarget != null
+                      ? 'Connected to ${_pairingTarget!.name}'
+                      : 'No device connected',
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.headlineSmall,
                 ),
