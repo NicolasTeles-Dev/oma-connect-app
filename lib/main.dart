@@ -66,13 +66,20 @@ class _PairingPageState extends State<PairingPage> {
   }
 
   Future<void> _restorePairing() async {
-    final preferences = await SharedPreferences.getInstance();
+    late final SharedPreferences preferences;
+    try {
+      preferences = await SharedPreferences.getInstance();
+    } on Object {
+      // Storage can be unavailable in a desktop preview or widget test.
+      return;
+    }
     final id = preferences.getString('paired.computerId');
     final name = preferences.getString('paired.computerName');
     final address = preferences.getString('paired.address');
     final port = preferences.getInt('paired.port');
     final token = preferences.getString('paired.token');
-    if (id == null || name == null || address == null || port == null || token == null) {
+    if (id == null || name == null || address == null || port == null ||
+        token == null) {
       return;
     }
 
@@ -153,6 +160,8 @@ class _PairingPageState extends State<PairingPage> {
       if (!mounted) return;
       setState(() {
         _isWaitingForApproval = false;
+        _pairingTarget = null;
+        _authToken = null;
         _searchError = 'Pairing failed: $error';
       });
     } finally {
@@ -209,6 +218,28 @@ class _PairingPageState extends State<PairingPage> {
     }
   }
 
+  Future<void> _forgetPairing() async {
+    _heartbeatTimer?.cancel();
+    final preferences = await SharedPreferences.getInstance();
+    for (final key in const [
+      'paired.computerId',
+      'paired.computerName',
+      'paired.address',
+      'paired.port',
+      'paired.token',
+    ]) {
+      await preferences.remove(key);
+    }
+    if (!mounted) return;
+    setState(() {
+      _pairingTarget = null;
+      _authToken = null;
+      _pairingConfirmed = false;
+      _pairingEnabled = false;
+      _computers = const [];
+    });
+  }
+
   @override
   void dispose() {
     _heartbeatTimer?.cancel();
@@ -246,50 +277,77 @@ class _PairingPageState extends State<PairingPage> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  'Pair this phone with an Omarchy computer to share information and actions.',
+                  _pairingConfirmed
+                      ? 'Your phone is connected and ready for actions.'
+                      : 'Pair this phone with an Omarchy computer to share information and actions.',
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                         color: colors.onSurfaceVariant,
                       ),
                 ),
-                const SizedBox(height: 32),
-                Card(
-                  child: SwitchListTile.adaptive(
-                    value: _pairingEnabled,
-                    onChanged: (enabled) {
-                      setState(() => _pairingEnabled = enabled);
-                    },
-                    title: const Text('Pairing mode'),
-                    subtitle: Text(
-                      _pairingEnabled
-                          ? 'This phone is discoverable'
-                          : 'Enable to make this phone discoverable',
+                if (!_pairingConfirmed) ...[
+                  const SizedBox(height: 32),
+                  Card(
+                    child: SwitchListTile.adaptive(
+                      value: _pairingEnabled,
+                      onChanged: (enabled) {
+                        setState(() => _pairingEnabled = enabled);
+                      },
+                      title: const Text('Pairing mode'),
+                      subtitle: Text(
+                        _pairingEnabled
+                            ? 'This phone is discoverable'
+                            : 'Enable to make this phone discoverable',
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 16),
-                FilledButton.icon(
-                  onPressed: _pairingEnabled ? _searchForComputers : null,
-                  icon: _isSearching
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.search),
-                  label: Text(
-                    _isSearching ? 'Searching…' : 'Search for computers',
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    onPressed: _pairingEnabled ? _searchForComputers : null,
+                    icon: _isSearching
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.search),
+                    label: Text(
+                      _isSearching ? 'Searching…' : 'Search for computers',
+                    ),
                   ),
-                ),
+                ],
+                if (_pairingConfirmed && _pairingTarget != null) ...[
+                  const SizedBox(height: 32),
+                  Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.computer_outlined),
+                      title: Text(_pairingTarget!.name),
+                      subtitle: Text(_pairingTarget!.address.address),
+                      trailing: const Icon(Icons.verified_outlined),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton.icon(
+                    onPressed: _sendHeartbeat,
+                    icon: const Icon(Icons.sync),
+                    label: const Text('Refresh connection'),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: _forgetPairing,
+                    icon: const Icon(Icons.link_off),
+                    label: const Text('Forget computer'),
+                  ),
+                ],
                 if (_searchError != null) ...[
                   const SizedBox(height: 16),
                   Text(
-                    'Discovery failed: $_searchError',
+                    'Error: $_searchError',
                     textAlign: TextAlign.center,
                     style: TextStyle(color: colors.error),
                   ),
                 ],
-                if (!_isSearching && _searchError == null && _computers.isNotEmpty) ...[
+                if (!_pairingConfirmed && !_isSearching && _searchError == null && _computers.isNotEmpty) ...[
                   const SizedBox(height: 24),
                   Text(
                     'Computers found',
@@ -307,7 +365,7 @@ class _PairingPageState extends State<PairingPage> {
                       ),
                     ),
                 ],
-                if (_pairingTarget != null) ...[
+                if (!_pairingConfirmed && _pairingTarget != null) ...[
                   const SizedBox(height: 24),
                   Card(
                     child: ListTile(
@@ -326,7 +384,7 @@ class _PairingPageState extends State<PairingPage> {
                     ),
                   ),
                 ],
-                if (!_isSearching && _searchError == null && _computers.isEmpty) ...[
+                if (!_pairingConfirmed && !_isSearching && _searchError == null && _computers.isEmpty) ...[
                   const SizedBox(height: 24),
                   Text(
                     'No computers found on this network yet.',
@@ -336,18 +394,20 @@ class _PairingPageState extends State<PairingPage> {
                         ),
                   ),
                 ],
-                const SizedBox(height: 24),
-                Text(
-                  _isWaitingForApproval
-                      ? 'Approve this device from the Oma Connect panel on your computer.'
-                      : _computers.isNotEmpty
-                          ? 'Select a computer to start pairing.'
-                          : 'No computer has answered yet. Make sure the Oma Connect service is running.',
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
-                ),
+                if (!_pairingConfirmed) ...[
+                  const SizedBox(height: 24),
+                  Text(
+                    _isWaitingForApproval
+                        ? 'Approve this device from the Oma Connect panel on your computer.'
+                        : _computers.isNotEmpty
+                            ? 'Select a computer to start pairing.'
+                            : 'No computer has answered yet. Make sure the Oma Connect service is running.',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                  ),
+                ],
               ],
             ),
           ),
