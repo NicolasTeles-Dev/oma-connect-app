@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:io';
+
+import 'package:battery_plus/battery_plus.dart';
 import 'package:flutter/material.dart';
 import 'services/discovery_service.dart';
 
@@ -50,6 +53,8 @@ class _PairingPageState extends State<PairingPage> {
   String? _pairingCode;
   bool _pairingConfirmed = false;
   bool _isConfirming = false;
+  Timer? _heartbeatTimer;
+  final Battery _battery = Battery();
   final DiscoveryService _discoveryService = DiscoveryService();
 
   Future<void> _searchForComputers() async {
@@ -102,6 +107,12 @@ class _PairingPageState extends State<PairingPage> {
       await _discoveryService.confirmPairing(computer, code);
       if (!mounted) return;
       setState(() => _pairingConfirmed = true);
+      _heartbeatTimer?.cancel();
+      _heartbeatTimer = Timer.periodic(
+        const Duration(seconds: 10),
+        (_) => _sendHeartbeat(),
+      );
+      await _sendHeartbeat();
     } on Object catch (error) {
       if (!mounted) return;
       setState(() => _searchError = 'Confirmation failed: $error');
@@ -109,6 +120,29 @@ class _PairingPageState extends State<PairingPage> {
       if (!mounted) return;
       setState(() => _isConfirming = false);
     }
+  }
+
+  Future<void> _sendHeartbeat() async {
+    final computer = _pairingTarget;
+    if (computer == null || !_pairingConfirmed) return;
+    try {
+      final battery = await _battery.batteryLevel;
+      final batteryState = await _battery.batteryState;
+      await _discoveryService.sendHeartbeat(
+        computer,
+        battery: battery,
+        charging: batteryState == BatteryState.charging ||
+            batteryState == BatteryState.full,
+      );
+    } on Object {
+      // The next heartbeat can recover from a temporary network interruption.
+    }
+  }
+
+  @override
+  void dispose() {
+    _heartbeatTimer?.cancel();
+    super.dispose();
   }
 
   @override

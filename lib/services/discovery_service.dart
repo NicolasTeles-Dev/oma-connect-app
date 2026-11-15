@@ -89,13 +89,26 @@ class DiscoveryService {
       'type': 'oma.discover',
       'version': 1,
     }));
-    // Broadcast is used by phones on the local network. The loopback request
-    // makes Linux-to-Linux development work even when the network interface
-    // or firewall does not route a broadcast back to the same machine.
-    for (final destination in <InternetAddress>[
+    // Send to the global broadcast and to each interface's directed broadcast.
+    // Some Wi-Fi networks discard 255.255.255.255 but allow (for example)
+    // 192.168.1.255. Loopback keeps Linux-to-Linux development working.
+    final destinations = <InternetAddress>{
       InternetAddress('255.255.255.255'),
       InternetAddress.loopbackIPv4,
-    ]) {
+    };
+    final interfaces = await NetworkInterface.list(
+      type: InternetAddressType.IPv4,
+      includeLoopback: false,
+      includeLinkLocal: true,
+    );
+    for (final networkInterface in interfaces) {
+      for (final address in networkInterface.addresses) {
+        final broadcast = address.broadcast;
+        if (broadcast != null) destinations.add(broadcast);
+      }
+    }
+
+    for (final destination in destinations) {
       socket.send(request, destination, discoveryPort);
     }
 
@@ -183,8 +196,29 @@ class DiscoveryService {
       'type': 'oma.pair.confirm',
       'version': 1,
       'code': code,
+      'device': {'name': 'Oma Connect mobile app', 'platform': 'linux'},
     })}\n');
 
     return completer.future.timeout(const Duration(seconds: 5));
+  }
+
+  Future<void> sendHeartbeat(
+    DiscoveredComputer computer, {
+    required int battery,
+    required bool charging,
+  }) async {
+    final socket = await Socket.connect(computer.address, computer.port);
+    socket.write('${jsonEncode({
+      'type': 'oma.heartbeat',
+      'version': 1,
+      'device': {
+        'name': 'Oma Connect mobile app',
+        'platform': Platform.operatingSystem,
+        'battery': battery,
+        'charging': charging,
+      },
+    })}\n');
+    await socket.flush();
+    await socket.close();
   }
 }
