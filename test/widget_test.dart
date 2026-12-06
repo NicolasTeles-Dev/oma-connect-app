@@ -13,8 +13,9 @@ void main() {
     expect(find.text('Search for computers'), findsOneWidget);
   });
 
-  testWidgets('enables computer search when pairing is active',
-      (WidgetTester tester) async {
+  testWidgets('enables computer search when pairing is active', (
+    WidgetTester tester,
+  ) async {
     await tester.pumpWidget(const OmaConnectApp());
 
     final searchButton = find.widgetWithText(

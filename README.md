@@ -1,17 +1,11 @@
-# oma_connect
+# Oma Connect
 
-A new Flutter project.
+Flutter companion app for pairing with the Oma Connect Omarchy plugin and
+sending authenticated computer actions.
 
-## Getting Started
+The visual style uses a black background and the app's blue palette for
+accents, defined in `lib/theme/app_theme.dart`.
 
-This project is a starting point for a Flutter application.
-
-A few resources to get you started if this is your first Flutter project:
-
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+Run locally with `flutter pub get` and `flutter run`. See
+[`docs/actions.md`](docs/actions.md) for the action protocol and where to add
+new actions.
