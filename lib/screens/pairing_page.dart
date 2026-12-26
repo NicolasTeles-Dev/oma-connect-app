@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../models/discovered_computer.dart';
 import '../services/discovery_service.dart';
 import '../services/pairing_storage.dart';
+import '../widgets/omarchy_grid_background.dart';
 import 'connected_computer_page.dart';
 
 class PairingPage extends StatefulWidget {
@@ -22,12 +23,13 @@ class _PairingPageState extends State<PairingPage> {
   bool _pairingEnabled = false;
   bool _isSearching = false;
   bool _isPairing = false;
+  bool _hasSearched = false;
   String? _searchError;
   String? _pairingError;
   List<DiscoveredComputer> _computers = const [];
   DiscoveredComputer? _pairingTarget;
   bool _pairingConfirmed = false;
-  bool _isLockingComputer = false;
+  String? _busyAction;
   String? _authToken;
   bool _reconnectInProgress = false;
   Timer? _heartbeatTimer;
@@ -51,7 +53,7 @@ class _PairingPageState extends State<PairingPage> {
         _pairingConfirmed = true;
       });
       _startHeartbeat();
-      await _sendHeartbeat();
+      await _rediscoverPairedComputer();
     } on Object {
       // Storage can be unavailable in a desktop preview or widget test.
     }
@@ -74,6 +76,7 @@ class _PairingPageState extends State<PairingPage> {
 
     setState(() {
       _isSearching = true;
+      _hasSearched = true;
       _searchError = null;
       _computers = const [];
     });
@@ -201,29 +204,42 @@ class _PairingPageState extends State<PairingPage> {
     });
   }
 
-  Future<void> _lockComputer() async {
+  Future<void> _sendAction(String action) async {
     final computer = _pairingTarget;
     final token = _authToken;
-    if (computer == null || token == null || _isLockingComputer) return;
-    setState(() => _isLockingComputer = true);
+    if (computer == null || token == null || _busyAction != null) return;
+    setState(() => _busyAction = action);
     try {
       await _discoveryService.requestAction(
         computer,
         token: token,
-        action: 'lock.screen',
+        action: action,
       );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Computer locked')));
-    } on Object catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not lock computer: $error')),
+        SnackBar(
+          content: Text('${_actionLabels[action] ?? 'Action'} completed'),
+        ),
       );
+    } on Object catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Could not run action: $error')));
     } finally {
-      if (mounted) setState(() => _isLockingComputer = false);
+      if (mounted) setState(() => _busyAction = null);
     }
   }
+
+  static const _actionLabels = <String, String>{
+    'lock.screen': 'Computer locked',
+    'media.play-pause': 'Playback updated',
+    'media.previous': 'Previous track requested',
+    'media.next': 'Next track requested',
+    'audio.volume.up': 'Volume increased',
+    'audio.volume.down': 'Volume decreased',
+    'audio.mute.toggle': 'Mute toggled',
+  };
 
   @override
   void dispose() {
@@ -238,9 +254,9 @@ class _PairingPageState extends State<PairingPage> {
     if (_pairingConfirmed && connectedComputer != null) {
       return ConnectedComputerPage(
         computer: connectedComputer,
-        isLocking: _isLockingComputer,
+        busyAction: _busyAction,
         onRefresh: _sendHeartbeat,
-        onLock: _lockComputer,
+        onAction: _sendAction,
         onForget: _forgetPairing,
       );
     }
@@ -248,166 +264,172 @@ class _PairingPageState extends State<PairingPage> {
     final colors = Theme.of(context).colorScheme;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Oma Connect'), centerTitle: false),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 520),
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(24, 32, 24, 32),
-              children: [
-                Icon(
-                  Icons.devices_other_outlined,
-                  size: 72,
+      appBar: AppBar(title: const OmarchyWordmark(), centerTitle: false),
+      body: OmarchyGridBackground(
+        child: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 26, 20, 28),
+            children: [
+              Text(
+                'LOCAL LINK // 01',
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  fontFamily: 'monospace',
+                  letterSpacing: 1.2,
                   color: colors.primary,
                 ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'Connect to your\nOmarchy desktop',
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Find a computer on your local network and enter the code shown in its panel.',
+                style: Theme.of(context).textTheme.bodyLarge
+                    ?.copyWith(color: colors.onSurfaceVariant),
+              ),
+              const SizedBox(height: 28),
+              Card(
+                child: SwitchListTile.adaptive(
+                  value: _pairingEnabled,
+                  onChanged: (enabled) {
+                    setState(() => _pairingEnabled = enabled);
+                  },
+                  title: const Text('Pairing mode'),
+                  subtitle: Text(
+                    _pairingEnabled
+                        ? 'Ready to search for computers on this network'
+                        : 'Enable to search for computers on this network',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: _pairingEnabled ? _searchForComputers : null,
+                icon: _isSearching
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.search),
+                label: Text(
+                  _isSearching ? 'Searching…' : 'Search for computers',
+                ),
+              ),
+              if (_searchError != null) ...[
                 const SizedBox(height: 16),
                 Text(
-                  'No device connected',
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.headlineSmall,
+                  'Error: $_searchError',
+                  style: TextStyle(color: colors.error),
                 ),
-                const SizedBox(height: 12),
+              ],
+              if (!_isSearching &&
+                  _hasSearched &&
+                  _searchError == null &&
+                  _computers.isEmpty) ...[
+                const SizedBox(height: 22),
                 Text(
-                  'Pair this phone with an Omarchy computer to share information and actions.',
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodyLarge
-                      ?.copyWith(color: colors.onSurfaceVariant),
-                ),
-                const SizedBox(height: 32),
-                Card(
-                  child: SwitchListTile.adaptive(
-                    value: _pairingEnabled,
-                    onChanged: (enabled) {
-                      setState(() => _pairingEnabled = enabled);
-                    },
-                    title: const Text('Pairing mode'),
-                    subtitle: Text(
-                      _pairingEnabled
-                          ? 'Ready to search for computers on this network'
-                          : 'Enable to search for computers on this network',
-                    ),
+                  'NO COMPUTERS FOUND',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    fontFamily: 'monospace',
+                    letterSpacing: 1.1,
+                    color: colors.onSurfaceVariant,
                   ),
                 ),
-                const SizedBox(height: 16),
-                FilledButton.icon(
-                  onPressed: _pairingEnabled ? _searchForComputers : null,
-                  icon: _isSearching
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.search),
-                  label: Text(
-                    _isSearching ? 'Searching…' : 'Search for computers',
-                  ),
-                ),
-                if (_searchError != null) ...[
-                  const SizedBox(height: 16),
-                  Text(
-                    'Error: $_searchError',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: colors.error),
-                  ),
-                ],
-                if (!_isSearching &&
-                    _searchError == null &&
-                    _computers.isNotEmpty) ...[
-                  const SizedBox(height: 24),
-                  Text(
-                    'Computers found',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 8),
-                  for (final computer in _computers)
-                    Card(
-                      child: ListTile(
-                        onTap: () => _selectComputer(computer),
-                        leading: const Icon(Icons.computer_outlined),
-                        title: Text(computer.name),
-                        subtitle: Text(computer.address.address),
-                        trailing: const Icon(Icons.chevron_right),
-                      ),
-                    ),
-                ],
-                if (_pairingTarget != null) ...[
-                  const SizedBox(height: 24),
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            'Connect to ${_pairingTarget!.name}',
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                          const SizedBox(height: 8),
-                          const Text(
-                            'Enter the six-digit code shown in the Oma Connect panel on your computer.',
-                          ),
-                          const SizedBox(height: 12),
-                          TextField(
-                            controller: _pairingCodeController,
-                            enabled: !_isPairing,
-                            keyboardType: TextInputType.number,
-                            textInputAction: TextInputAction.done,
-                            maxLength: 6,
-                            inputFormatters: [
-                              FilteringTextInputFormatter.digitsOnly,
-                            ],
-                            onSubmitted: (_) => _submitPairingCode(),
-                            decoration: const InputDecoration(
-                              labelText: 'Pairing code',
-                              hintText: '123456',
-                              prefixIcon: Icon(Icons.password_outlined),
-                              counterText: '',
-                            ),
-                          ),
-                          if (_pairingError != null) ...[
-                            const SizedBox(height: 8),
-                            Text(_pairingError!, style: TextStyle(color: colors.error)),
-                          ],
-                          const SizedBox(height: 12),
-                          FilledButton.icon(
-                            onPressed: _isPairing ? null : _submitPairingCode,
-                            icon: _isPairing
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
-                                  )
-                                : const Icon(Icons.link),
-                            label: Text(_isPairing ? 'Connecting…' : 'Connect'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-                if (!_isSearching &&
-                    _searchError == null &&
-                    _computers.isEmpty) ...[
-                  const SizedBox(height: 24),
-                  Text(
-                    'No computers found on this network yet.',
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.bodyMedium
-                        ?.copyWith(color: colors.onSurfaceVariant),
-                  ),
-                ],
-                const SizedBox(height: 24),
+                const SizedBox(height: 6),
                 Text(
-                  _computers.isNotEmpty
-                      ? 'Select a computer, then enter the code shown in its panel.'
-                      : 'No computer has answered yet. Make sure the Oma Connect service is running.',
-                  textAlign: TextAlign.center,
+                  'Check that the computer is in pairing mode and both devices can communicate on this network.',
                   style: Theme.of(context).textTheme.bodySmall
                       ?.copyWith(color: colors.onSurfaceVariant),
                 ),
               ],
-            ),
+              if (!_isSearching &&
+                  _searchError == null &&
+                  _computers.isNotEmpty) ...[
+                const SizedBox(height: 26),
+                Text(
+                  'COMPUTERS FOUND',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    fontFamily: 'monospace',
+                    letterSpacing: 1.1,
+                    color: colors.primary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                for (final computer in _computers)
+                  Card(
+                    child: ListTile(
+                      onTap: () => _selectComputer(computer),
+                      leading: const Icon(Icons.computer_outlined),
+                      title: Text(computer.name),
+                      subtitle: Text(computer.address.address),
+                      trailing: const Icon(Icons.chevron_right),
+                    ),
+                  ),
+              ],
+              if (_pairingTarget != null) ...[
+                const SizedBox(height: 20),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'Connect to ${_pairingTarget!.name}',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'Enter the six-digit code shown in the Oma Connect panel on your computer.',
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _pairingCodeController,
+                          enabled: !_isPairing,
+                          keyboardType: TextInputType.number,
+                          textInputAction: TextInputAction.done,
+                          maxLength: 6,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                          ],
+                          onSubmitted: (_) => _submitPairingCode(),
+                          decoration: const InputDecoration(
+                            labelText: 'Pairing code',
+                            hintText: '123456',
+                            prefixIcon: Icon(Icons.password_outlined),
+                            counterText: '',
+                          ),
+                        ),
+                        if (_pairingError != null) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            _pairingError!,
+                            style: TextStyle(color: colors.error),
+                          ),
+                        ],
+                        const SizedBox(height: 12),
+                        FilledButton.icon(
+                          onPressed: _isPairing ? null : _submitPairingCode,
+                          icon: _isPairing
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.link),
+                          label: Text(_isPairing ? 'Connecting…' : 'Connect'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
       ),

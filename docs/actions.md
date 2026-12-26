@@ -16,6 +16,19 @@ An action is implemented in three places:
 Never build a shell command by concatenating values from the phone. Prefer
 fixed commands with argument arrays and validate all user-provided values.
 
+## Available actions
+
+The connected screen currently sends these action IDs:
+
+- `lock.screen`
+- `media.play-pause`, `media.previous`, and `media.next`
+- `audio.volume.up`, `audio.volume.down`, and `audio.mute.toggle`
+
+The desktop service owns the allowlist and maps each ID to a fixed Omarchy or
+MPRIS operation. Media control uses the first player available on the desktop's
+session D-Bus. Audio volume actions use Omarchy's output-volume command so the
+desktop volume display stays in sync.
+
 ## App layout
 
 ```text
@@ -26,5 +39,5 @@ lib/
 ├── screens/                          # pairing and connected UI
 ├── services/                         # discovery protocol and saved pairing
 ├── theme/app_theme.dart              # palette and light/dark themes
-└── widgets/animated_grid_background.dart
+└── widgets/omarchy_grid_background.dart
 ```

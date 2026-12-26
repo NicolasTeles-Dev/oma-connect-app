@@ -10,8 +10,8 @@ class OmaConnectApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     title: 'Oma Connect',
     debugShowCheckedModeBanner: false,
-    themeMode: ThemeMode.system,
-    theme: AppTheme.light(),
+    themeMode: ThemeMode.dark,
+    theme: AppTheme.dark(),
     darkTheme: AppTheme.dark(),
     home: const PairingPage(),
   );

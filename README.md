@@ -1,10 +1,12 @@
 # Oma Connect
 
 Flutter companion app for pairing with the Oma Connect Omarchy plugin and
-sending authenticated computer actions.
+sending authenticated computer actions. The connected screen includes media
+transport, output volume, mute, and screen-lock controls.
 
-The visual style uses a black background and the app's blue palette for
-accents, defined in `lib/theme/app_theme.dart`.
+The visual style uses a dark blue palette, fine grid lines, geometric outlines,
+and monospaced system labels, defined in `lib/theme/app_theme.dart` and
+`lib/widgets/omarchy_grid_background.dart`.
 
 ## Pair with an Omarchy computer
 

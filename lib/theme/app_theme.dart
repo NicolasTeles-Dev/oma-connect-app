@@ -6,8 +6,9 @@ abstract final class AppPalette {
   static const cyan = Color(0xFF8BC9EB);
   static const slate = Color(0xFF5A839A);
   static const ink = Color(0xFF314956);
-  static const black = Color(0xFF000000);
-  static const nightSurface = Color(0xFF111111);
+  static const black = Color(0xFF080B10);
+  static const nightSurface = Color(0xFF101720);
+  static const line = Color(0xFF263442);
 }
 
 abstract final class AppTheme {
@@ -32,10 +33,13 @@ abstract final class AppTheme {
         elevation: 0,
       ),
       cardTheme: CardThemeData(
-        color: Colors.white.withValues(alpha: 0.68),
+        color: AppPalette.nightSurface,
         elevation: 0,
         margin: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(5),
+          side: const BorderSide(color: AppPalette.line),
+        ),
       ),
       useMaterial3: true,
     );
@@ -66,7 +70,35 @@ abstract final class AppTheme {
         color: AppPalette.nightSurface,
         elevation: 0,
         margin: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(5),
+          side: const BorderSide(color: AppPalette.line),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+          side: const BorderSide(color: AppPalette.line),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: AppPalette.nightSurface,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(5),
+          borderSide: const BorderSide(color: AppPalette.line),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(5),
+          borderSide: const BorderSide(color: AppPalette.line),
+        ),
       ),
       useMaterial3: true,
     );

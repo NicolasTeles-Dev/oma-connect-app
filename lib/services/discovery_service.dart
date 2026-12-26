@@ -156,6 +156,15 @@ class DiscoveryService {
     _ => 'Pairing was rejected by the computer.',
   };
 
+  String _actionError(String reason) => switch (reason) {
+    'no_media_player' => 'No media player is active on the computer.',
+    'media_unavailable' => 'The computer media service is unavailable.',
+    'action_unavailable' => 'This action is not available on the computer.',
+    'action_failed' => 'The computer could not complete this action.',
+    'unauthorized' => 'The saved pairing is no longer authorized.',
+    _ => 'The computer could not complete this action.',
+  };
+
   Future<void> sendHeartbeat(
     DiscoveredComputer computer, {
     required String token,
@@ -201,7 +210,9 @@ class DiscoveryService {
             completer.complete();
           } else {
             completer.completeError(
-              StateError(message['error'] as String? ?? 'Action failed'),
+              StateError(
+                _actionError(message['error'] as String? ?? 'action_failed'),
+              ),
             );
           }
           socket.destroy();
