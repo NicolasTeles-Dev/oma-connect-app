@@ -83,9 +83,11 @@ class DiscoveryService {
     return completer.future;
   }
 
-  /// Requests pairing and waits for the user to approve this device on the
-  /// computer. The socket remains open while the desktop approval is pending.
-  Future<String> pair(DiscoveredComputer computer) async {
+  /// Requests pairing with the short-lived code shown on the computer.
+  Future<String> pair(
+    DiscoveredComputer computer, {
+    required String code,
+  }) async {
     final socket = await Socket.connect(computer.address, computer.port);
     final completer = Completer<String>();
     var buffer = '';
@@ -100,13 +102,24 @@ class DiscoveryService {
           if (rawMessage.trim().isEmpty) continue;
           final message = jsonDecode(rawMessage) as Map<String, dynamic>;
           if (message['type'] == 'oma.pair.accepted') {
-            completer.complete(message['token'] as String? ?? '');
+            final token = message['token'] as String?;
+            if (token == null || token.isEmpty) {
+              completer.completeError(
+                StateError('Computer returned an invalid pairing token.'),
+              );
+            } else {
+              completer.complete(token);
+            }
             socket.destroy();
             return;
           }
           if (message['type'] == 'oma.pair.rejected') {
             completer.completeError(
-              StateError(message['reason'] as String? ?? 'Pairing rejected'),
+              StateError(
+                _pairingError(
+                  message['reason'] as String? ?? 'pairing_rejected',
+                ),
+              ),
             );
             socket.destroy();
             return;
@@ -122,12 +135,26 @@ class DiscoveryService {
       '${jsonEncode({
         'type': 'oma.pair.request',
         'version': 1,
+        'code': code,
         'device': {'name': 'Oma Connect mobile app'},
       })}\n',
     );
 
-    return completer.future.timeout(const Duration(seconds: 120));
+    try {
+      return await completer.future.timeout(const Duration(seconds: 10));
+    } on TimeoutException {
+      socket.destroy();
+      rethrow;
+    }
   }
+
+  String _pairingError(String reason) => switch (reason) {
+    'invalid_pairing_code' => 'The code is incorrect or has expired.',
+    'too_many_attempts' =>
+      'Too many attempts. Turn pairing mode off and on to get a new code.',
+    'pairing_unavailable' => 'Pairing mode is off on the computer.',
+    _ => 'Pairing was rejected by the computer.',
+  };
 
   Future<void> sendHeartbeat(
     DiscoveredComputer computer, {

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:battery_plus/battery_plus.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/discovered_computer.dart';
 import '../services/discovery_service.dart';
@@ -17,13 +18,15 @@ class PairingPage extends StatefulWidget {
 }
 
 class _PairingPageState extends State<PairingPage> {
+  final TextEditingController _pairingCodeController = TextEditingController();
   bool _pairingEnabled = false;
   bool _isSearching = false;
+  bool _isPairing = false;
   String? _searchError;
+  String? _pairingError;
   List<DiscoveredComputer> _computers = const [];
   DiscoveredComputer? _pairingTarget;
   bool _pairingConfirmed = false;
-  bool _isWaitingForApproval = false;
   bool _isLockingComputer = false;
   String? _authToken;
   bool _reconnectInProgress = false;
@@ -87,35 +90,52 @@ class _PairingPageState extends State<PairingPage> {
     }
   }
 
-  Future<void> _requestPairing(DiscoveredComputer computer) async {
+  void _selectComputer(DiscoveredComputer computer) {
     setState(() {
       _pairingTarget = computer;
       _pairingConfirmed = false;
-      _isWaitingForApproval = true;
-      _searchError = null;
+      _pairingError = null;
+      _pairingCodeController.clear();
+    });
+  }
+
+  Future<void> _submitPairingCode() async {
+    final computer = _pairingTarget;
+    final code = _pairingCodeController.text.trim();
+    if (computer == null || _isPairing) return;
+    if (!RegExp(r'^\d{6}$').hasMatch(code)) {
+      setState(() {
+        _pairingError = 'Enter the six-digit code shown on the computer.';
+      });
+      return;
+    }
+
+    setState(() {
+      _isPairing = true;
+      _pairingError = null;
     });
 
     try {
-      _authToken = await _discoveryService.pair(computer);
+      _authToken = await _discoveryService.pair(computer, code: code);
       await _savePairing(computer, _authToken!);
       if (!mounted) return;
       setState(() {
         _pairingConfirmed = true;
-        _isWaitingForApproval = false;
+        _isPairing = false;
       });
       _startHeartbeat();
       await _sendHeartbeat();
     } on Object catch (error) {
       if (!mounted) return;
       setState(() {
-        _isWaitingForApproval = false;
-        _pairingTarget = null;
+        _isPairing = false;
         _authToken = null;
-        _searchError = 'Pairing failed: $error';
+        final detail = error is StateError ? error.message : error;
+        _pairingError = 'Could not connect: $detail';
       });
     } finally {
-      if (mounted && !_pairingConfirmed) {
-        setState(() => _isWaitingForApproval = false);
+      if (mounted && !_pairingConfirmed && _isPairing) {
+        setState(() => _isPairing = false);
       }
     }
   }
@@ -208,6 +228,7 @@ class _PairingPageState extends State<PairingPage> {
   @override
   void dispose() {
     _heartbeatTimer?.cancel();
+    _pairingCodeController.dispose();
     super.dispose();
   }
 
@@ -263,8 +284,8 @@ class _PairingPageState extends State<PairingPage> {
                     title: const Text('Pairing mode'),
                     subtitle: Text(
                       _pairingEnabled
-                          ? 'This phone is discoverable'
-                          : 'Enable to make this phone discoverable',
+                          ? 'Ready to search for computers on this network'
+                          : 'Enable to search for computers on this network',
                     ),
                   ),
                 ),
@@ -302,7 +323,7 @@ class _PairingPageState extends State<PairingPage> {
                   for (final computer in _computers)
                     Card(
                       child: ListTile(
-                        onTap: () => _requestPairing(computer),
+                        onTap: () => _selectComputer(computer),
                         leading: const Icon(Icons.computer_outlined),
                         title: Text(computer.name),
                         subtitle: Text(computer.address.address),
@@ -313,12 +334,54 @@ class _PairingPageState extends State<PairingPage> {
                 if (_pairingTarget != null) ...[
                   const SizedBox(height: 24),
                   Card(
-                    child: ListTile(
-                      leading: Icon(Icons.hourglass_top_outlined),
-                      title: Text('Pair with ${_pairingTarget!.name}'),
-                      subtitle: Text(
-                        'Waiting for approval on the computer',
-                        style: Theme.of(context).textTheme.titleMedium,
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            'Connect to ${_pairingTarget!.name}',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Enter the six-digit code shown in the Oma Connect panel on your computer.',
+                          ),
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _pairingCodeController,
+                            enabled: !_isPairing,
+                            keyboardType: TextInputType.number,
+                            textInputAction: TextInputAction.done,
+                            maxLength: 6,
+                            inputFormatters: [
+                              FilteringTextInputFormatter.digitsOnly,
+                            ],
+                            onSubmitted: (_) => _submitPairingCode(),
+                            decoration: const InputDecoration(
+                              labelText: 'Pairing code',
+                              hintText: '123456',
+                              prefixIcon: Icon(Icons.password_outlined),
+                              counterText: '',
+                            ),
+                          ),
+                          if (_pairingError != null) ...[
+                            const SizedBox(height: 8),
+                            Text(_pairingError!, style: TextStyle(color: colors.error)),
+                          ],
+                          const SizedBox(height: 12),
+                          FilledButton.icon(
+                            onPressed: _isPairing ? null : _submitPairingCode,
+                            icon: _isPairing
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.link),
+                            label: Text(_isPairing ? 'Connecting…' : 'Connect'),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -336,10 +399,8 @@ class _PairingPageState extends State<PairingPage> {
                 ],
                 const SizedBox(height: 24),
                 Text(
-                  _isWaitingForApproval
-                      ? 'Approve this device from the Oma Connect panel on your computer.'
-                      : _computers.isNotEmpty
-                      ? 'Select a computer to start pairing.'
+                  _computers.isNotEmpty
+                      ? 'Select a computer, then enter the code shown in its panel.'
                       : 'No computer has answered yet. Make sure the Oma Connect service is running.',
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.bodySmall
