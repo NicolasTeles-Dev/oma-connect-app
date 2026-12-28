@@ -23,11 +23,16 @@ The connected screen currently sends these action IDs:
 - `lock.screen`
 - `media.play-pause`, `media.previous`, and `media.next`
 - `audio.volume.up`, `audio.volume.down`, and `audio.mute.toggle`
+- `power.profile.power-saver`, `power.profile.balanced`, and
+  `power.profile.performance`
 
 The desktop service owns the allowlist and maps each ID to a fixed Omarchy or
 MPRIS operation. Media control uses the first player available on the desktop's
 session D-Bus. Audio volume actions use Omarchy's output-volume command so the
 desktop volume display stays in sync.
+Power profile actions call `omarchy powerprofiles set autodetect <profile>` so
+the selected mode applies to the active power source and is remembered by
+Omarchy.
 
 ## App layout
 
@@ -39,5 +44,5 @@ lib/
 ├── screens/                          # pairing and connected UI
 ├── services/                         # discovery protocol and saved pairing
 ├── theme/app_theme.dart              # palette and light/dark themes
-└── widgets/omarchy_grid_background.dart
+└── widgets/omarchy_surface_background.dart
 ```

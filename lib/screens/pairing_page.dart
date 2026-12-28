@@ -8,7 +8,7 @@ import 'package:flutter/services.dart';
 import '../models/discovered_computer.dart';
 import '../services/discovery_service.dart';
 import '../services/pairing_storage.dart';
-import '../widgets/omarchy_grid_background.dart';
+import '../widgets/omarchy_surface_background.dart';
 import 'connected_computer_page.dart';
 
 class PairingPage extends StatefulWidget {
@@ -239,6 +239,9 @@ class _PairingPageState extends State<PairingPage> {
     'audio.volume.up': 'Volume increased',
     'audio.volume.down': 'Volume decreased',
     'audio.mute.toggle': 'Mute toggled',
+    'power.profile.power-saver': 'Power saver profile selected',
+    'power.profile.balanced': 'Balanced profile selected',
+    'power.profile.performance': 'Performance profile selected',
   };
 
   @override
@@ -265,7 +268,7 @@ class _PairingPageState extends State<PairingPage> {
 
     return Scaffold(
       appBar: AppBar(title: const OmarchyWordmark(), centerTitle: false),
-      body: OmarchyGridBackground(
+      body: OmarchySurfaceBackground(
         child: SafeArea(
           child: ListView(
             padding: const EdgeInsets.fromLTRB(20, 26, 20, 28),
@@ -291,16 +294,20 @@ class _PairingPageState extends State<PairingPage> {
               ),
               const SizedBox(height: 28),
               Card(
-                child: SwitchListTile.adaptive(
-                  value: _pairingEnabled,
-                  onChanged: (enabled) {
-                    setState(() => _pairingEnabled = enabled);
-                  },
+                child: ListTile(
+                  onTap: () => setState(
+                    () => _pairingEnabled = !_pairingEnabled,
+                  ),
                   title: const Text('Pairing mode'),
                   subtitle: Text(
                     _pairingEnabled
                         ? 'Ready to search for computers on this network'
                         : 'Enable to search for computers on this network',
+                  ),
+                  trailing: _OmarchySwitch(
+                    value: _pairingEnabled,
+                    onChanged: (enabled) =>
+                        setState(() => _pairingEnabled = enabled),
                   ),
                 ),
               ),
@@ -430,6 +437,49 @@ class _PairingPageState extends State<PairingPage> {
                 ),
               ],
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _OmarchySwitch extends StatelessWidget {
+  const _OmarchySwitch({required this.value, required this.onChanged});
+
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Semantics(
+      button: true,
+      toggled: value,
+      label: 'Pairing mode',
+      child: InkWell(
+        onTap: () => onChanged(!value),
+        borderRadius: BorderRadius.circular(3),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          width: 48,
+          height: 26,
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: value ? colors.primary : colors.surfaceContainerHighest,
+            border: Border.all(color: colors.outline),
+            borderRadius: BorderRadius.circular(3),
+          ),
+          child: Align(
+            alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+            child: Container(
+              width: 18,
+              height: 18,
+              decoration: BoxDecoration(
+                color: value ? colors.onPrimary : colors.onSurfaceVariant,
+                borderRadius: BorderRadius.circular(1),
+              ),
+            ),
           ),
         ),
       ),

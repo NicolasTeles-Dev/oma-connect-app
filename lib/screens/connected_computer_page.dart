@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/discovered_computer.dart';
-import '../widgets/omarchy_grid_background.dart';
+import '../widgets/omarchy_surface_background.dart';
 
 class ConnectedComputerPage extends StatelessWidget {
   const ConnectedComputerPage({
@@ -29,7 +29,7 @@ class ConnectedComputerPage extends StatelessWidget {
     );
     return Scaffold(
       appBar: AppBar(title: const OmarchyWordmark()),
-      body: OmarchyGridBackground(
+      body: OmarchySurfaceBackground(
         child: SafeArea(
           child: ListView(
             padding: const EdgeInsets.fromLTRB(20, 22, 20, 28),
@@ -142,6 +142,42 @@ class ConnectedComputerPage extends StatelessWidget {
                       icon: Icons.add,
                       label: 'Volume +5%',
                       action: 'audio.volume.up',
+                      busyAction: busyAction,
+                      onAction: onAction,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 22),
+              Text('POWER // PROFILE', style: monoStyle),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: _ActionTile(
+                      icon: Icons.battery_saver_outlined,
+                      label: 'Power saver',
+                      action: 'power.profile.power-saver',
+                      busyAction: busyAction,
+                      onAction: onAction,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _ActionTile(
+                      icon: Icons.balance,
+                      label: 'Balanced',
+                      action: 'power.profile.balanced',
+                      busyAction: busyAction,
+                      onAction: onAction,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _ActionTile(
+                      icon: Icons.speed,
+                      label: 'Performance',
+                      action: 'power.profile.performance',
                       busyAction: busyAction,
                       onAction: onAction,
                     ),
