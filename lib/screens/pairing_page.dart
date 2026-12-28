@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:battery_plus/battery_plus.dart';
@@ -117,7 +118,13 @@ class _PairingPageState extends State<PairingPage> with WidgetsBindingObserver {
       setState(() => _computers = computers);
     } on SocketException catch (error) {
       if (!mounted) return;
-      setState(() => _searchError = error.message);
+      setState(
+        () => _searchError =
+            '${error.message} Check local-network access and Wi-Fi.',
+      );
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() => _searchError = error.toString());
     } finally {
       if (mounted) setState(() => _isSearching = false);
     }
@@ -379,6 +386,77 @@ class _PairingPageState extends State<PairingPage> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _sendPhoneClipboard() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text;
+    if (text == null || text.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('The phone clipboard is empty.')),
+        );
+      }
+      return;
+    }
+    if (utf8.encode(text).length > 8192) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Clipboard text is larger than 8 KB.')),
+        );
+      }
+      return;
+    }
+    await _runClipboardAction('clipboard.write', text: text);
+  }
+
+  Future<void> _receiveDesktopClipboard() async {
+    final result = await _runClipboardAction('clipboard.read');
+    final text = result?['text'];
+    if (text is String) await Clipboard.setData(ClipboardData(text: text));
+  }
+
+  Future<Map<String, dynamic>?> _runClipboardAction(
+    String action, {
+    String? text,
+  }) async {
+    final computer = _pairingTarget;
+    final token = _authToken;
+    if (computer == null || token == null || _busyAction != null) return null;
+    setState(() => _busyAction = action);
+    try {
+      final result = await _discoveryService.requestAction(
+        computer,
+        token: token,
+        action: action,
+        text: text,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              action == 'clipboard.write'
+                  ? 'Phone clipboard sent to desktop.'
+                  : 'Desktop clipboard copied to phone.',
+            ),
+          ),
+        );
+      }
+      return result;
+    } on Object catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Clipboard transfer failed: ${_friendlyError(error)}',
+            ),
+          ),
+        );
+      }
+      return null;
+    } finally {
+      if (mounted) setState(() => _busyAction = null);
+    }
+  }
+
   String _friendlyError(Object error) => error is StateError
       ? error.message.toString()
       : error is SocketException
@@ -428,6 +506,8 @@ class _PairingPageState extends State<PairingPage> with WidgetsBindingObserver {
         onAction: _sendAction,
         onSetVolume: (value) =>
             _sendAction('audio.volume.set', volumePercent: value),
+        onSendClipboard: _sendPhoneClipboard,
+        onReceiveClipboard: _receiveDesktopClipboard,
         onForget: _forgetPairing,
       );
     }
@@ -514,7 +594,7 @@ class _PairingPageState extends State<PairingPage> with WidgetsBindingObserver {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Check that the computer is in pairing mode and both devices can communicate on this network.',
+                  'Keep Pairing mode enabled on the desktop. Discovery uses UDP 45454; the TLS pairing step uses TCP 45455. Guest Wi-Fi isolation or a VPN can block discovery even when both devices use the same Wi-Fi.',
                   style: Theme.of(context).textTheme.bodySmall
                       ?.copyWith(color: colors.onSurfaceVariant),
                 ),

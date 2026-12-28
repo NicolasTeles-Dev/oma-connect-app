@@ -26,6 +26,9 @@ The connected screen currently sends these action IDs:
   `audio.mute.toggle`
 - `power.profile.power-saver`, `power.profile.balanced`, and
   `power.profile.performance`
+- `clipboard.read` and `clipboard.write`, which transfer plain text only when
+  the user taps a clipboard button. Transfers are limited to 8 KB and do not
+  monitor clipboard changes in the background.
 - `system.status`, which returns output volume, mute state, power profile, and
   available media players
 

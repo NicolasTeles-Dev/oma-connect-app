@@ -14,6 +14,7 @@ is no iOS app.
 - View desktop output volume, mute state, and active power profile.
 - Choose an MPRIS media player and control playback.
 - Adjust or mute desktop audio, set a power profile, and lock the desktop.
+- Manually send plain text between the phone and desktop clipboard (up to 8 KB).
 - Reconnect after a local network address change and remove a saved pairing,
   revoking the desktop token when the desktop is reachable.
 
@@ -52,6 +53,9 @@ rediscovers the paired desktop if its local network address changes.
 The pairing token is encrypted with Android Keystore backed storage. Desktop
 control traffic uses TLS; local UDP discovery only advertises the desktop name,
 address, and public certificate fingerprint. No cloud service is used.
+
+Clipboard transfer is explicit: tap **Phone → desktop** or **Desktop → phone**.
+The app does not watch or synchronize clipboard changes automatically.
 
 ## Development
 

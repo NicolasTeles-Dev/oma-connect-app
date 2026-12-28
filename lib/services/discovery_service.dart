@@ -24,63 +24,95 @@ class DiscoveryService {
     final computers = <String, DiscoveredComputer>{};
     final completer = Completer<List<DiscoveredComputer>>();
     Timer? timer;
+    Timer? retryTimer;
 
     void finish() {
       if (completer.isCompleted) return;
       timer?.cancel();
+      retryTimer?.cancel();
       socket.close();
       completer.complete(computers.values.toList());
     }
 
-    socket.broadcastEnabled = true;
-    socket.listen((event) {
-      if (event != RawSocketEvent.read) return;
-      Datagram? datagram;
-      while ((datagram = socket.receive()) != null) {
-        final packet = datagram;
-        if (packet == null) break;
-        try {
-          final message = jsonDecode(utf8.decode(packet.data));
-          if (message is! Map<String, dynamic> ||
-              message['type'] != announcementType ||
-              message['version'] != protocolVersion) {
-            continue;
-          }
-          final computer = DiscoveredComputer.fromAnnouncement(
-            message,
-            packet.address,
-          );
-          computers[computer.id] = computer;
-        } on FormatException {
-          // Ignore unrelated or malformed UDP packets.
-        } on ArgumentError {
-          // Ignore announcements with an invalid address or port.
-        }
-      }
-    });
+    void fail(Object error, [StackTrace? stackTrace]) {
+      if (completer.isCompleted) return;
+      timer?.cancel();
+      retryTimer?.cancel();
+      socket.close();
+      completer.completeError(error, stackTrace);
+    }
 
-    final request = utf8.encode(
-      jsonEncode({'type': 'oma.discover', 'version': protocolVersion}),
+    socket.broadcastEnabled = true;
+    socket.listen(
+      (event) {
+        if (event != RawSocketEvent.read) return;
+        Datagram? datagram;
+        while ((datagram = socket.receive()) != null) {
+          final packet = datagram;
+          if (packet == null) break;
+          try {
+            final message = jsonDecode(utf8.decode(packet.data));
+            if (message is! Map<String, dynamic> ||
+                message['type'] != announcementType ||
+                message['version'] != protocolVersion) {
+              continue;
+            }
+            final computer = DiscoveredComputer.fromAnnouncement(
+              message,
+              packet.address,
+            );
+            computers[computer.id] = computer;
+          } on FormatException {
+            // Ignore unrelated or malformed UDP packets.
+          } on ArgumentError {
+            // Ignore announcements with an invalid address or port.
+          }
+        }
+      },
+      onError: (Object error, StackTrace stackTrace) => fail(error, stackTrace),
     );
-    final destinations = <InternetAddress>{
-      InternetAddress('255.255.255.255'),
-      InternetAddress.loopbackIPv4,
-    };
-    final interfaces = await NetworkInterface.list(
-      type: InternetAddressType.IPv4,
-      includeLoopback: false,
-      includeLinkLocal: true,
-    );
-    for (final networkInterface in interfaces) {
-      for (final address in networkInterface.addresses) {
-        final broadcast = address.broadcast;
-        if (broadcast != null) destinations.add(broadcast);
+
+    try {
+      final request = utf8.encode(
+        jsonEncode({'type': 'oma.discover', 'version': protocolVersion}),
+      );
+      final destinations = <InternetAddress>{
+        InternetAddress('255.255.255.255'),
+        InternetAddress.loopbackIPv4,
+      };
+      final interfaces = await NetworkInterface.list(
+        type: InternetAddressType.IPv4,
+        includeLoopback: false,
+        includeLinkLocal: true,
+      );
+      if (!completer.isCompleted) {
+        for (final networkInterface in interfaces) {
+          for (final address in networkInterface.addresses) {
+            final broadcast = address.broadcast;
+            if (broadcast != null) destinations.add(broadcast);
+          }
+        }
+
+        void sendDiscovery() {
+          for (final destination in destinations) {
+            socket.send(request, destination, discoveryPort);
+          }
+        }
+
+        sendDiscovery();
+        var retries = 0;
+        retryTimer = Timer.periodic(const Duration(milliseconds: 400), (retry) {
+          if (++retries >= 3) {
+            retry.cancel();
+            return;
+          }
+          sendDiscovery();
+        });
+        timer = Timer(timeout, finish);
       }
+    } on Object catch (error, stackTrace) {
+      fail(error, stackTrace);
     }
-    for (final destination in destinations) {
-      socket.send(request, destination, discoveryPort);
-    }
-    timer = Timer(timeout, finish);
     return completer.future;
   }
 
@@ -136,6 +168,8 @@ class DiscoveryService {
     'rate_limited' => 'Too many actions in a short time. Wait and try again.',
     'invalid_message' =>
       'The computer rejected the request. Update both components.',
+    'clipboard_unavailable' => 'The desktop clipboard is unavailable.',
+    'clipboard_too_large' => 'Clipboard text exceeds the 8 KB limit.',
     _ => 'The computer could not complete this action.',
   };
 
@@ -171,6 +205,7 @@ class DiscoveryService {
     required String action,
     String? mediaPlayer,
     int? volumePercent,
+    String? text,
   }) async {
     final requestId = DateTime.now().microsecondsSinceEpoch.toString();
     final request = <String, Object?>{
@@ -182,6 +217,7 @@ class DiscoveryService {
     };
     if (mediaPlayer != null) request['player'] = mediaPlayer;
     if (volumePercent != null) request['volumePercent'] = volumePercent;
+    if (text != null) request['text'] = text;
     final message = await _exchange(computer, request);
     if (message['type'] != 'oma.action.response' ||
         message['version'] != protocolVersion ||
@@ -243,7 +279,7 @@ class DiscoveryService {
           .transform(const LineSplitter())
           .first
           .timeout(_responseTimeout);
-      if (line.length > 16_384) {
+      if (line.length > 65_536) {
         throw const FormatException('Response is too large.');
       }
       final decoded = jsonDecode(line);

@@ -17,6 +17,8 @@ class ConnectedComputerPage extends StatelessWidget {
     required this.onRefresh,
     required this.onAction,
     required this.onSetVolume,
+    required this.onSendClipboard,
+    required this.onReceiveClipboard,
     required this.onForget,
   });
 
@@ -31,6 +33,8 @@ class ConnectedComputerPage extends StatelessWidget {
   final Future<void> Function() onRefresh;
   final Future<void> Function(String action) onAction;
   final Future<void> Function(int volumePercent) onSetVolume;
+  final Future<void> Function() onSendClipboard;
+  final Future<void> Function() onReceiveClipboard;
   final Future<void> Function() onForget;
 
   @override
@@ -116,6 +120,42 @@ class ConnectedComputerPage extends StatelessWidget {
                     ],
                   ),
                 ),
+              ),
+              const SizedBox(height: 18),
+              Text('QUICK ACTIONS', style: monoStyle),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: _ActionTile(
+                      icon: Icons.play_arrow,
+                      label: 'Play / pause',
+                      action: 'media.play-pause',
+                      busyAction: busyAction,
+                      onAction: onAction,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _ActionTile(
+                      icon: Icons.volume_off_outlined,
+                      label: 'Mute',
+                      action: 'audio.mute.toggle',
+                      busyAction: busyAction,
+                      onAction: onAction,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _ActionTile(
+                      icon: Icons.lock_outline,
+                      label: 'Lock',
+                      action: 'lock.screen',
+                      busyAction: busyAction,
+                      onAction: onAction,
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 26),
               Text('DESKTOP // STATUS', style: monoStyle),
@@ -252,6 +292,28 @@ class ConnectedComputerPage extends StatelessWidget {
                 volumePercent: desktopStatus['volumePercent'] as int?,
                 enabled: connectionState == 'connected' && busyAction == null,
                 onSetVolume: onSetVolume,
+              ),
+              const SizedBox(height: 22),
+              Text('CLIPBOARD // LOCAL', style: monoStyle),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: busyAction == null ? onSendClipboard : null,
+                      icon: const Icon(Icons.upload),
+                      label: const Text('Phone → desktop'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: busyAction == null ? onReceiveClipboard : null,
+                      icon: const Icon(Icons.download),
+                      label: const Text('Desktop → phone'),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 22),
               Text('POWER // PROFILE', style: monoStyle),
