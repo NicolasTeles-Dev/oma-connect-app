@@ -1,26 +1,70 @@
-# Oma Connect
+# Oma Connect for Android
 
-Flutter companion app for pairing with the Oma Connect Omarchy plugin and
-sending authenticated computer actions. The connected screen includes media
-transport, output volume, mute, and screen-lock controls.
+Oma Connect is the Android companion app for the Oma Connect Omarchy plugin.
+It helps you connect to your desktop on the local network and control common
+desktop tasks from your phone.
 
-The visual style uses a dark blue palette, fine grid lines, geometric outlines,
-and monospaced system labels, defined in `lib/theme/app_theme.dart` and
-`lib/widgets/omarchy_grid_background.dart`.
+The Omarchy plugin is the open-source component. The companion app is currently
+Android-only, is distributed separately, and is not currently open source. There
+is no iOS app.
 
-## Pair with an Omarchy computer
+## What you can do
 
-1. Install and enable the Oma Connect Omarchy plugin.
-2. Open its bar panel and turn on **Pairing mode**.
-3. In the app, enable pairing mode, search for computers, and select yours.
-4. Enter the six-digit code shown in the computer's panel and tap **Connect**.
+- See whether the desktop is online and when it last confirmed the connection.
+- View desktop output volume, mute state, and active power profile.
+- Choose an MPRIS media player and control playback.
+- Adjust or mute desktop audio, set a power profile, and lock the desktop.
+- Reconnect after a local network address change and remove a saved pairing,
+  revoking the desktop token when the desktop is reachable.
 
-The computer's code expires after five minutes and is single-use. Pairing and
-authenticated messages currently travel over the local network without
-transport encryption; use a trusted private network.
+## Requirements
+
+- An Omarchy desktop with the Oma Connect plugin enabled.
+- An Android phone and desktop that can communicate on the same local network.
+- The plugin's UDP discovery port `45454` and TLS control port `45455` allowed
+  inbound to the desktop from that local network.
+- A plugin/service that supports Oma Connect protocol version 2.
+
+Do not expose either port to the public internet. See the plugin README for
+firewall examples and desktop installation details.
+
+## Connect to a desktop
+
+1. Open the Oma Connect panel on the desktop and turn on **Pairing mode**.
+2. In the app, turn on **Search from this phone**, search for computers, and
+   choose your desktop.
+3. Compare the SHA-256 certificate fingerprint shown in the app with the one
+   shown in the desktop panel. Confirm the match in the app.
+4. Enter the six-digit code from the desktop panel and tap **Connect**.
+
+The code expires after five minutes and can be used once. The fingerprint check
+establishes the desktop identity for TLS; the app pins that certificate for
+later connections. If the fingerprint changes, stop and compare the new value
+on the desktop before pairing again.
+
+## Connection behavior
+
+The app confirms connectivity with a heartbeat while it is open. Android can
+pause the app in the background, so the desktop may show the phone as offline
+after 30 seconds. Returning to the app sends a new heartbeat. The app also
+rediscovers the paired desktop if its local network address changes.
+
+The pairing token is encrypted with Android Keystore backed storage. Desktop
+control traffic uses TLS; local UDP discovery only advertises the desktop name,
+address, and public certificate fingerprint. No cloud service is used.
 
 ## Development
 
-Run locally with `flutter pub get` and `flutter run`. See
-[`docs/actions.md`](docs/actions.md) for the action protocol and where to add
-new actions.
+This directory contains the Android app project. On a development machine with
+Flutter and Android tooling installed:
+
+```sh
+flutter pub get
+flutter analyze
+flutter test
+flutter run
+```
+
+See [`docs/actions.md`](docs/actions.md) for the protocol and action list, and
+[`docs/release-android.md`](docs/release-android.md) for Android release
+preparation.

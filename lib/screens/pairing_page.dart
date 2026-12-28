@@ -11,6 +11,14 @@ import '../services/pairing_storage.dart';
 import '../widgets/omarchy_surface_background.dart';
 import 'connected_computer_page.dart';
 
+String _formatFingerprint(String? fingerprint) {
+  if (fingerprint == null || fingerprint.length != 64) return 'Unavailable';
+  return RegExp(r'.{4}')
+      .allMatches(fingerprint)
+      .map((match) => match.group(0))
+      .join(' ');
+}
+
 class PairingPage extends StatefulWidget {
   const PairingPage({super.key});
 
@@ -18,7 +26,7 @@ class PairingPage extends StatefulWidget {
   State<PairingPage> createState() => _PairingPageState();
 }
 
-class _PairingPageState extends State<PairingPage> {
+class _PairingPageState extends State<PairingPage> with WidgetsBindingObserver {
   final TextEditingController _pairingCodeController = TextEditingController();
   bool _pairingEnabled = false;
   bool _isSearching = false;
@@ -29,9 +37,16 @@ class _PairingPageState extends State<PairingPage> {
   List<DiscoveredComputer> _computers = const [];
   DiscoveredComputer? _pairingTarget;
   bool _pairingConfirmed = false;
+  bool _fingerprintConfirmed = false;
   String? _busyAction;
   String? _authToken;
   bool _reconnectInProgress = false;
+  bool _heartbeatInProgress = false;
+  String _connectionState = 'checking';
+  String? _connectionMessage;
+  DateTime? _lastHeartbeatAt;
+  Map<String, dynamic> _desktopStatus = const {};
+  String? _selectedMediaPlayer;
   Timer? _heartbeatTimer;
   final Battery _battery = Battery();
   final DiscoveryService _discoveryService = DiscoveryService();
@@ -40,7 +55,19 @@ class _PairingPageState extends State<PairingPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _restorePairing();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _pairingConfirmed) {
+      _startHeartbeat();
+      _sendHeartbeat();
+      _refreshDesktopStatus();
+    } else if (state == AppLifecycleState.paused) {
+      _heartbeatTimer?.cancel();
+    }
   }
 
   Future<void> _restorePairing() async {
@@ -51,9 +78,12 @@ class _PairingPageState extends State<PairingPage> {
         _pairingTarget = stored.computer;
         _authToken = stored.token;
         _pairingConfirmed = true;
+        _connectionState = 'checking';
       });
       _startHeartbeat();
       await _rediscoverPairedComputer();
+      await _sendHeartbeat();
+      await _refreshDesktopStatus();
     } on Object {
       // Storage can be unavailable in a desktop preview or widget test.
     }
@@ -98,6 +128,7 @@ class _PairingPageState extends State<PairingPage> {
       _pairingTarget = computer;
       _pairingConfirmed = false;
       _pairingError = null;
+      _fingerprintConfirmed = false;
       _pairingCodeController.clear();
     });
   }
@@ -106,6 +137,12 @@ class _PairingPageState extends State<PairingPage> {
     final computer = _pairingTarget;
     final code = _pairingCodeController.text.trim();
     if (computer == null || _isPairing) return;
+    if (!_fingerprintConfirmed) {
+      setState(
+        () => _pairingError = 'Compare the certificate fingerprint with the one shown on your computer.',
+      );
+      return;
+    }
     if (!RegExp(r'^\d{6}$').hasMatch(code)) {
       setState(() {
         _pairingError = 'Enter the six-digit code shown on the computer.';
@@ -119,8 +156,18 @@ class _PairingPageState extends State<PairingPage> {
     });
 
     try {
-      _authToken = await _discoveryService.pair(computer, code: code);
-      await _savePairing(computer, _authToken!);
+      final token = await _discoveryService.pair(computer, code: code);
+      try {
+        await _savePairing(computer, token);
+      } on Object {
+        try {
+          await _discoveryService.revokePairing(computer, token: token);
+        } on Object {
+          // The next pairing attempt will replace the desktop token.
+        }
+        rethrow;
+      }
+      _authToken = token;
       if (!mounted) return;
       setState(() {
         _pairingConfirmed = true;
@@ -143,10 +190,13 @@ class _PairingPageState extends State<PairingPage> {
     }
   }
 
-  Future<void> _sendHeartbeat() async {
+  Future<void> _sendHeartbeat({bool allowRetry = true}) async {
+    if (_heartbeatInProgress) return;
     final computer = _pairingTarget;
     final token = _authToken;
     if (computer == null || token == null || !_pairingConfirmed) return;
+    _heartbeatInProgress = true;
+    var retryAfterDiscovery = false;
     try {
       final battery = await _battery.batteryLevel;
       final batteryState = await _battery.batteryState;
@@ -158,15 +208,35 @@ class _PairingPageState extends State<PairingPage> {
             batteryState == BatteryState.charging ||
             batteryState == BatteryState.full,
       );
-    } on Object {
+      if (mounted) {
+        setState(() {
+          _connectionState = 'connected';
+          _connectionMessage = null;
+          _lastHeartbeatAt = DateTime.now();
+        });
+      }
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() {
+          _connectionState = 'offline';
+          _connectionMessage = _friendlyError(error);
+        });
+      }
       // A DHCP change can invalidate the saved address. Rediscover the same
       // computer and retry with its current address.
-      await _rediscoverPairedComputer();
+      if (allowRetry &&
+          (error is! StateError ||
+              !error.message.toString().contains('revoked'))) {
+        retryAfterDiscovery = await _rediscoverPairedComputer();
+      }
+    } finally {
+      _heartbeatInProgress = false;
     }
+    if (retryAfterDiscovery) await _sendHeartbeat(allowRetry: false);
   }
 
-  Future<void> _rediscoverPairedComputer() async {
-    if (_reconnectInProgress || _pairingTarget == null) return;
+  Future<bool> _rediscoverPairedComputer() async {
+    if (_reconnectInProgress || _pairingTarget == null) return false;
     _reconnectInProgress = true;
     try {
       final computers = await _discoveryService.discover(
@@ -180,12 +250,20 @@ class _PairingPageState extends State<PairingPage> {
           break;
         }
       }
-      if (match == null || !mounted) return;
+      if (match == null || !mounted) return false;
+      if (current?.tlsFingerprint != match.tlsFingerprint) {
+        setState(() {
+          _connectionState = 'offline';
+          _connectionMessage = 'Computer identity changed. Remove this pairing and compare the new fingerprint before pairing again.';
+        });
+        return false;
+      }
       setState(() => _pairingTarget = match);
       if (_authToken != null) await _savePairing(match, _authToken!);
-      await _sendHeartbeat();
+      return true;
     } on Object {
       // The next scheduled heartbeat will retry discovery.
+      return false;
     } finally {
       _reconnectInProgress = false;
     }
@@ -193,6 +271,19 @@ class _PairingPageState extends State<PairingPage> {
 
   Future<void> _forgetPairing() async {
     _heartbeatTimer?.cancel();
+    final computer = _pairingTarget;
+    final token = _authToken;
+    Object? revokeError;
+    var revokeSkipped = false;
+    if (computer != null && token != null && _connectionState == 'connected') {
+      try {
+        await _discoveryService.revokePairing(computer, token: token);
+      } on Object catch (error) {
+        revokeError = error;
+      }
+    } else if (computer != null && token != null) {
+      revokeSkipped = true;
+    }
     await _pairingStorage.clear();
     if (!mounted) return;
     setState(() {
@@ -201,10 +292,56 @@ class _PairingPageState extends State<PairingPage> {
       _pairingConfirmed = false;
       _pairingEnabled = false;
       _computers = const [];
+      _connectionState = 'checking';
+      _connectionMessage = null;
+      _desktopStatus = const {};
     });
+    if (revokeError != null || revokeSkipped) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            revokeError == null
+                ? 'Removed from this phone. The computer is offline, so its saved pairing must be removed there too.'
+                : 'Removed from this phone. The computer could not confirm revocation: ${_friendlyError(revokeError)}',
+          ),
+        ),
+      );
+    }
   }
 
-  Future<void> _sendAction(String action) async {
+  Future<void> _refreshDesktopStatus() async {
+    final computer = _pairingTarget;
+    final token = _authToken;
+    if (computer == null || token == null) return;
+    try {
+      final status = await _discoveryService.requestAction(
+        computer,
+        token: token,
+        action: 'system.status',
+      );
+      if (!mounted) return;
+      final players = status['mediaPlayers'];
+      final availablePlayers = players is List
+          ? players.whereType<String>().toList()
+          : const <String>[];
+      setState(() {
+        _desktopStatus = status;
+        if (!availablePlayers.contains(_selectedMediaPlayer)) {
+          _selectedMediaPlayer = availablePlayers.isEmpty
+              ? null
+              : availablePlayers.first;
+        }
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _connectionState = 'offline';
+        _connectionMessage = _friendlyError(error);
+      });
+    }
+  }
+
+  Future<void> _sendAction(String action, {int? volumePercent}) async {
     final computer = _pairingTarget;
     final token = _authToken;
     if (computer == null || token == null || _busyAction != null) return;
@@ -214,7 +351,10 @@ class _PairingPageState extends State<PairingPage> {
         computer,
         token: token,
         action: action,
+        mediaPlayer: _selectedMediaPlayer,
+        volumePercent: volumePercent,
       );
+      await _refreshDesktopStatus();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -223,13 +363,27 @@ class _PairingPageState extends State<PairingPage> {
       );
     } on Object catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Could not run action: $error')));
+      if (error is StateError && error.message.toString().contains('revoked')) {
+        setState(() {
+          _connectionState = 'offline';
+          _connectionMessage = 'Pairing was revoked on the computer. Remove this saved computer and pair again.';
+        });
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not run action: ${_friendlyError(error)}'),
+        ),
+      );
     } finally {
       if (mounted) setState(() => _busyAction = null);
     }
   }
+
+  String _friendlyError(Object error) => error is StateError
+      ? error.message.toString()
+      : error is SocketException
+      ? 'Computer not reachable. Checking the local network…'
+      : 'Connection failed. Check the local network and try again.';
 
   static const _actionLabels = <String, String>{
     'lock.screen': 'Computer locked',
@@ -238,6 +392,7 @@ class _PairingPageState extends State<PairingPage> {
     'media.next': 'Next track requested',
     'audio.volume.up': 'Volume increased',
     'audio.volume.down': 'Volume decreased',
+    'audio.volume.set': 'Volume updated',
     'audio.mute.toggle': 'Mute toggled',
     'power.profile.power-saver': 'Power saver profile selected',
     'power.profile.balanced': 'Balanced profile selected',
@@ -247,6 +402,7 @@ class _PairingPageState extends State<PairingPage> {
   @override
   void dispose() {
     _heartbeatTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     _pairingCodeController.dispose();
     super.dispose();
   }
@@ -258,8 +414,20 @@ class _PairingPageState extends State<PairingPage> {
       return ConnectedComputerPage(
         computer: connectedComputer,
         busyAction: _busyAction,
-        onRefresh: _sendHeartbeat,
+        connectionState: _connectionState,
+        connectionMessage: _connectionMessage,
+        lastHeartbeatAt: _lastHeartbeatAt,
+        desktopStatus: _desktopStatus,
+        selectedMediaPlayer: _selectedMediaPlayer,
+        onSelectMediaPlayer: (player) =>
+            setState(() => _selectedMediaPlayer = player),
+        onRefresh: () async {
+          await _sendHeartbeat();
+          await _refreshDesktopStatus();
+        },
         onAction: _sendAction,
+        onSetVolume: (value) =>
+            _sendAction('audio.volume.set', volumePercent: value),
         onForget: _forgetPairing,
       );
     }
@@ -288,17 +456,16 @@ class _PairingPageState extends State<PairingPage> {
               ),
               const SizedBox(height: 12),
               Text(
-                'Find a computer on your local network and enter the code shown in its panel.',
+                'Enable pairing on your computer, then search here. Compare its certificate fingerprint before entering the code.',
                 style: Theme.of(context).textTheme.bodyLarge
                     ?.copyWith(color: colors.onSurfaceVariant),
               ),
               const SizedBox(height: 28),
               Card(
                 child: ListTile(
-                  onTap: () => setState(
-                    () => _pairingEnabled = !_pairingEnabled,
-                  ),
-                  title: const Text('Pairing mode'),
+                  onTap: () =>
+                      setState(() => _pairingEnabled = !_pairingEnabled),
+                  title: const Text('Search from this phone'),
                   subtitle: Text(
                     _pairingEnabled
                         ? 'Ready to search for computers on this network'
@@ -393,6 +560,30 @@ class _PairingPageState extends State<PairingPage> {
                           'Enter the six-digit code shown in the Oma Connect panel on your computer.',
                         ),
                         const SizedBox(height: 12),
+                        Text(
+                          'Certificate fingerprint',
+                          style: Theme.of(context).textTheme.labelMedium,
+                        ),
+                        const SizedBox(height: 4),
+                        SelectableText(
+                          _formatFingerprint(_pairingTarget!.tlsFingerprint),
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(fontFamily: 'monospace'),
+                        ),
+                        CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          value: _fingerprintConfirmed,
+                          onChanged: _isPairing
+                              ? null
+                              : (value) => setState(
+                                  () => _fingerprintConfirmed = value == true,
+                                ),
+                          title: const Text(
+                            'I compared it with the fingerprint on my computer',
+                          ),
+                          controlAffinity: ListTileControlAffinity.leading,
+                        ),
+                        const SizedBox(height: 12),
                         TextField(
                           controller: _pairingCodeController,
                           enabled: !_isPairing,
@@ -419,7 +610,9 @@ class _PairingPageState extends State<PairingPage> {
                         ],
                         const SizedBox(height: 12),
                         FilledButton.icon(
-                          onPressed: _isPairing ? null : _submitPairingCode,
+                          onPressed: _isPairing || !_fingerprintConfirmed
+                              ? null
+                              : _submitPairingCode,
                           icon: _isPairing
                               ? const SizedBox(
                                   width: 18,
@@ -456,7 +649,7 @@ class _OmarchySwitch extends StatelessWidget {
     return Semantics(
       button: true,
       toggled: value,
-      label: 'Pairing mode',
+      label: 'Search from this phone',
       child: InkWell(
         onTap: () => onChanged(!value),
         borderRadius: BorderRadius.circular(3),

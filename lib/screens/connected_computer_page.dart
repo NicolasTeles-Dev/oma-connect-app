@@ -8,15 +8,29 @@ class ConnectedComputerPage extends StatelessWidget {
     super.key,
     required this.computer,
     required this.busyAction,
+    required this.connectionState,
+    required this.connectionMessage,
+    required this.lastHeartbeatAt,
+    required this.desktopStatus,
+    required this.selectedMediaPlayer,
+    required this.onSelectMediaPlayer,
     required this.onRefresh,
     required this.onAction,
+    required this.onSetVolume,
     required this.onForget,
   });
 
   final DiscoveredComputer computer;
   final String? busyAction;
+  final String connectionState;
+  final String? connectionMessage;
+  final DateTime? lastHeartbeatAt;
+  final Map<String, dynamic> desktopStatus;
+  final String? selectedMediaPlayer;
+  final ValueChanged<String?> onSelectMediaPlayer;
   final Future<void> Function() onRefresh;
   final Future<void> Function(String action) onAction;
+  final Future<void> Function(int volumePercent) onSetVolume;
   final Future<void> Function() onForget;
 
   @override
@@ -44,10 +58,22 @@ class ConnectedComputerPage extends StatelessWidget {
                     children: [
                       Row(
                         children: [
-                          Icon(Icons.circle, size: 10, color: colors.primary),
+                          Icon(
+                            Icons.circle,
+                            size: 10,
+                            color: connectionState == 'connected'
+                                ? colors.primary
+                                : connectionState == 'checking'
+                                ? colors.tertiary
+                                : colors.error,
+                          ),
                           const SizedBox(width: 8),
                           Text(
-                            'COMPUTER ONLINE',
+                            switch (connectionState) {
+                              'connected' => 'COMPUTER ONLINE',
+                              'checking' => 'CHECKING CONNECTION',
+                              _ => 'COMPUTER OFFLINE',
+                            },
                             style: monoStyle?.copyWith(
                               color: colors.onSurfaceVariant,
                             ),
@@ -72,13 +98,87 @@ class ConnectedComputerPage extends StatelessWidget {
                           color: colors.onSurfaceVariant,
                         ),
                       ),
+                      if (connectionMessage != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          connectionMessage!,
+                          style: TextStyle(color: colors.error),
+                        ),
+                      ],
+                      if (lastHeartbeatAt != null) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          'Last confirmed ${TimeOfDay.fromDateTime(lastHeartbeatAt!).format(context)}',
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: colors.onSurfaceVariant),
+                        ),
+                      ],
                     ],
                   ),
                 ),
               ),
               const SizedBox(height: 26),
+              Text('DESKTOP // STATUS', style: monoStyle),
+              const SizedBox(height: 8),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Volume: ${desktopStatus['volumePercent'] == null ? 'Unavailable' : '${desktopStatus['volumePercent']}%'}',
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Output: ${desktopStatus['muted'] == true
+                            ? 'Muted'
+                            : desktopStatus['muted'] == false
+                            ? 'On'
+                            : 'Unavailable'}',
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Power: ${desktopStatus['powerProfile'] ?? 'Unavailable'}',
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 22),
               Text('MEDIA // PLAYER', style: monoStyle),
               const SizedBox(height: 8),
+              if (desktopStatus['mediaPlayers'] is List &&
+                  (desktopStatus['mediaPlayers'] as List).isNotEmpty) ...[
+                DropdownButtonFormField<String>(
+                  initialValue: selectedMediaPlayer,
+                  decoration: const InputDecoration(
+                    labelText: 'Control media player',
+                  ),
+                  items: (desktopStatus['mediaPlayers'] as List)
+                      .whereType<String>()
+                      .map(
+                        (player) => DropdownMenuItem(
+                          value: player,
+                          child: Text(
+                            player.replaceFirst('org.mpris.MediaPlayer2.', ''),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: onSelectMediaPlayer,
+                ),
+                const SizedBox(height: 8),
+              ] else
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    'No MPRIS players found',
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: colors.onSurfaceVariant),
+                  ),
+                ),
               Row(
                 children: [
                   Expanded(
@@ -148,6 +248,11 @@ class ConnectedComputerPage extends StatelessWidget {
                   ),
                 ],
               ),
+              _DesktopVolumeSlider(
+                volumePercent: desktopStatus['volumePercent'] as int?,
+                enabled: connectionState == 'connected' && busyAction == null,
+                onSetVolume: onSetVolume,
+              ),
               const SizedBox(height: 22),
               Text('POWER // PROFILE', style: monoStyle),
               const SizedBox(height: 8),
@@ -199,7 +304,30 @@ class ConnectedComputerPage extends StatelessWidget {
               ),
               const SizedBox(height: 18),
               OutlinedButton.icon(
-                onPressed: busyAction == null ? onForget : null,
+                onPressed: busyAction == null
+                    ? () async {
+                        final confirmed = await showDialog<bool>(
+                          context: context,
+                          builder: (context) => AlertDialog(
+                            title: const Text('Remove this computer?'),
+                            content: const Text(
+                              'This removes the saved token from this phone and asks the computer to revoke it.',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(context, false),
+                                child: const Text('Cancel'),
+                              ),
+                              FilledButton(
+                                onPressed: () => Navigator.pop(context, true),
+                                child: const Text('Remove computer'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (confirmed == true) await onForget();
+                      }
+                    : null,
                 icon: const Icon(Icons.link_off),
                 label: const Text('Forget computer'),
               ),
@@ -207,6 +335,93 @@ class ConnectedComputerPage extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _DesktopVolumeSlider extends StatefulWidget {
+  const _DesktopVolumeSlider({
+    required this.volumePercent,
+    required this.enabled,
+    required this.onSetVolume,
+  });
+
+  final int? volumePercent;
+  final bool enabled;
+  final Future<void> Function(int volumePercent) onSetVolume;
+
+  @override
+  State<_DesktopVolumeSlider> createState() => _DesktopVolumeSliderState();
+}
+
+class _DesktopVolumeSliderState extends State<_DesktopVolumeSlider> {
+  int _draft = 0;
+  bool _dragging = false;
+  bool _committing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _draft = widget.volumePercent?.clamp(0, 100).toInt() ?? 0;
+  }
+
+  @override
+  void didUpdateWidget(covariant _DesktopVolumeSlider oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_dragging && !_committing && widget.volumePercent != null) {
+      _draft = widget.volumePercent!.clamp(0, 100).toInt();
+    }
+  }
+
+  Future<void> _commit(double value) async {
+    final target = value.round();
+    setState(() {
+      _draft = target;
+      _dragging = false;
+      _committing = true;
+    });
+    try {
+      await widget.onSetVolume(target);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _committing = false;
+          _draft = widget.volumePercent?.clamp(0, 100).toInt() ?? target;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final volumeAvailable = widget.volumePercent != null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 8, left: 4, right: 4),
+          child: Text(
+            volumeAvailable
+                ? 'Output volume · $_draft%'
+                : 'Output volume unavailable',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
+        Slider(
+          value: _draft.toDouble(),
+          min: 0,
+          max: 100,
+          divisions: 100,
+          label: '$_draft%',
+          onChanged: widget.enabled && volumeAvailable
+              ? (value) => setState(() {
+                  _dragging = true;
+                  _draft = value.round();
+                })
+              : null,
+          onChangeEnd: widget.enabled && volumeAvailable ? _commit : null,
+        ),
+      ],
     );
   }
 }

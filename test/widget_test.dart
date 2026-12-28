@@ -7,9 +7,8 @@ void main() {
   testWidgets('shows the pairing screen', (WidgetTester tester) async {
     await tester.pumpWidget(const OmaConnectApp());
 
-    expect(find.text('Oma Connect'), findsOneWidget);
-    expect(find.text('No device connected'), findsOneWidget);
-    expect(find.text('Pairing mode'), findsOneWidget);
+    expect(find.text('Connect to your\nOmarchy desktop'), findsOneWidget);
+    expect(find.text('Search from this phone'), findsOneWidget);
     expect(find.text('Search for computers'), findsOneWidget);
   });
 
@@ -24,7 +23,7 @@ void main() {
     );
     expect(tester.widget<FilledButton>(searchButton).onPressed, isNull);
 
-    await tester.tap(find.byType(SwitchListTile));
+    await tester.tap(find.text('Search from this phone'));
     await tester.pump();
 
     expect(tester.widget<FilledButton>(searchButton).onPressed, isNotNull);

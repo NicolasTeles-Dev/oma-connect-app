@@ -22,17 +22,27 @@ The connected screen currently sends these action IDs:
 
 - `lock.screen`
 - `media.play-pause`, `media.previous`, and `media.next`
-- `audio.volume.up`, `audio.volume.down`, and `audio.mute.toggle`
+- `audio.volume.up`, `audio.volume.down`, `audio.volume.set`, and
+  `audio.mute.toggle`
 - `power.profile.power-saver`, `power.profile.balanced`, and
   `power.profile.performance`
+- `system.status`, which returns output volume, mute state, power profile, and
+  available media players
 
 The desktop service owns the allowlist and maps each ID to a fixed Omarchy or
-MPRIS operation. Media control uses the first player available on the desktop's
-session D-Bus. Audio volume actions use Omarchy's output-volume command so the
-desktop volume display stays in sync.
+MPRIS operation. Media control defaults to the first player available on the
+desktop's session D-Bus and lets the user select another detected player.
+Volume adjustment uses Omarchy's output-volume command so the desktop volume
+display stays in sync.
 Power profile actions call `omarchy powerprofiles set autodetect <profile>` so
 the selected mode applies to the active power source and is remembered by
 Omarchy.
+
+TCP messages use TLS with a persistent local certificate. The Android app pins
+the SHA-256 certificate fingerprint after the user compares it with the fingerprint
+shown in the desktop panel. Pairing tokens are stored in Android Keystore backed
+encrypted storage. Heartbeats are sent while the app is running; Android may
+pause the app in the background, so the UI reports the last confirmed state.
 
 ## App layout
 

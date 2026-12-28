@@ -2,11 +2,16 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' as crypto;
+
 import '../models/discovered_computer.dart';
 
 class DiscoveryService {
   static const discoveryPort = 45454;
+  static const protocolVersion = 2;
   static const announcementType = 'oma.announce';
+  static const _connectTimeout = Duration(seconds: 3);
+  static const _responseTimeout = Duration(seconds: 6);
 
   Future<List<DiscoveredComputer>> discover({
     Duration timeout = const Duration(seconds: 2),
@@ -30,7 +35,6 @@ class DiscoveryService {
     socket.broadcastEnabled = true;
     socket.listen((event) {
       if (event != RawSocketEvent.read) return;
-
       Datagram? datagram;
       while ((datagram = socket.receive()) != null) {
         final packet = datagram;
@@ -38,27 +42,26 @@ class DiscoveryService {
         try {
           final message = jsonDecode(utf8.decode(packet.data));
           if (message is! Map<String, dynamic> ||
-              message['type'] != announcementType) {
+              message['type'] != announcementType ||
+              message['version'] != protocolVersion) {
             continue;
           }
-
           final computer = DiscoveredComputer.fromAnnouncement(
             message,
             packet.address,
           );
           computers[computer.id] = computer;
         } on FormatException {
-          // Ignore unrelated UDP traffic on the discovery port.
+          // Ignore unrelated or malformed UDP packets.
+        } on ArgumentError {
+          // Ignore announcements with an invalid address or port.
         }
       }
     });
 
     final request = utf8.encode(
-      jsonEncode(<String, Object>{'type': 'oma.discover', 'version': 1}),
+      jsonEncode({'type': 'oma.discover', 'version': protocolVersion}),
     );
-    // Send to the global broadcast and to each interface's directed broadcast.
-    // Some Wi-Fi networks discard 255.255.255.255 but allow (for example)
-    // 192.168.1.255. Loopback keeps Linux-to-Linux development working.
     final destinations = <InternetAddress>{
       InternetAddress('255.255.255.255'),
       InternetAddress.loopbackIPv4,
@@ -74,78 +77,46 @@ class DiscoveryService {
         if (broadcast != null) destinations.add(broadcast);
       }
     }
-
     for (final destination in destinations) {
       socket.send(request, destination, discoveryPort);
     }
-
     timer = Timer(timeout, finish);
     return completer.future;
   }
 
-  /// Requests pairing with the short-lived code shown on the computer.
   Future<String> pair(
     DiscoveredComputer computer, {
     required String code,
   }) async {
-    final socket = await Socket.connect(computer.address, computer.port);
-    final completer = Completer<String>();
-    var buffer = '';
-
-    socket.listen(
-      (data) {
-        buffer += utf8.decode(data);
-        final messages = buffer.split('\n');
-        buffer = messages.removeLast();
-
-        for (final rawMessage in messages) {
-          if (rawMessage.trim().isEmpty) continue;
-          final message = jsonDecode(rawMessage) as Map<String, dynamic>;
-          if (message['type'] == 'oma.pair.accepted') {
-            final token = message['token'] as String?;
-            if (token == null || token.isEmpty) {
-              completer.completeError(
-                StateError('Computer returned an invalid pairing token.'),
-              );
-            } else {
-              completer.complete(token);
-            }
-            socket.destroy();
-            return;
-          }
-          if (message['type'] == 'oma.pair.rejected') {
-            completer.completeError(
-              StateError(
-                _pairingError(
-                  message['reason'] as String? ?? 'pairing_rejected',
-                ),
-              ),
-            );
-            socket.destroy();
-            return;
-          }
-        }
-      },
-      onError: (Object error, StackTrace stackTrace) {
-        if (!completer.isCompleted) completer.completeError(error, stackTrace);
-      },
-    );
-
-    socket.write(
-      '${jsonEncode({
-        'type': 'oma.pair.request',
-        'version': 1,
-        'code': code,
-        'device': {'name': 'Oma Connect mobile app'},
-      })}\n',
-    );
-
-    try {
-      return await completer.future.timeout(const Duration(seconds: 10));
-    } on TimeoutException {
-      socket.destroy();
-      rethrow;
+    final message = await _exchange(computer, {
+      'type': 'oma.pair.request',
+      'version': protocolVersion,
+      'code': code,
+      'device': {'name': 'Oma Connect', 'platform': 'Android'},
+    });
+    if (message['type'] == 'oma.pair.rejected') {
+      if (message['version'] != protocolVersion) {
+        throw const FormatException(
+          'The computer uses an incompatible protocol version.',
+        );
+      }
+      throw StateError(
+        _pairingError(message['reason'] as String? ?? 'pairing_rejected'),
+      );
     }
+    if (message['type'] != 'oma.pair.accepted' ||
+        message['version'] != protocolVersion) {
+      throw const FormatException(
+        'The computer returned an unexpected pairing response.',
+      );
+    }
+    final token = message['token'];
+    if (token is! String || token.length < 32) {
+      throw const FormatException(
+        'The computer returned an invalid pairing token.',
+      );
+    }
+    return token;
   }
 
   String _pairingError(String reason) => switch (reason) {
@@ -161,7 +132,10 @@ class DiscoveryService {
     'media_unavailable' => 'The computer media service is unavailable.',
     'action_unavailable' => 'This action is not available on the computer.',
     'action_failed' => 'The computer could not complete this action.',
-    'unauthorized' => 'The saved pairing is no longer authorized.',
+    'unauthorized' => 'Pairing was revoked on the computer. Pair again.',
+    'rate_limited' => 'Too many actions in a short time. Wait and try again.',
+    'invalid_message' =>
+      'The computer rejected the request. Update both components.',
     _ => 'The computer could not complete this action.',
   };
 
@@ -171,63 +145,116 @@ class DiscoveryService {
     required int battery,
     required bool charging,
   }) async {
-    final socket = await Socket.connect(computer.address, computer.port);
-    socket.write(
-      '${jsonEncode({
-        'type': 'oma.heartbeat',
-        'version': 1,
-        'token': token,
-        'device': {'name': 'Oma Connect mobile app', 'platform': Platform.operatingSystem, 'battery': battery, 'charging': charging},
-      })}\n',
-    );
-    await socket.flush();
-    await socket.close();
+    final message = await _exchange(computer, {
+      'type': 'oma.heartbeat',
+      'version': protocolVersion,
+      'token': token,
+      'device': {
+        'name': 'Oma Connect',
+        'platform': 'Android',
+        'battery': battery,
+        'charging': charging,
+      },
+    });
+    if (message['type'] != 'oma.heartbeat.response' ||
+        message['version'] != protocolVersion ||
+        message['ok'] != true) {
+      throw StateError(
+        _actionError(message['error'] as String? ?? 'action_failed'),
+      );
+    }
   }
 
-  Future<void> requestAction(
+  Future<Map<String, dynamic>> requestAction(
     DiscoveredComputer computer, {
     required String token,
     required String action,
+    String? mediaPlayer,
+    int? volumePercent,
   }) async {
-    final socket = await Socket.connect(computer.address, computer.port);
-    final completer = Completer<void>();
-    var buffer = '';
     final requestId = DateTime.now().microsecondsSinceEpoch.toString();
+    final request = <String, Object?>{
+      'type': 'oma.action.request',
+      'version': protocolVersion,
+      'requestId': requestId,
+      'token': token,
+      'action': action,
+    };
+    if (mediaPlayer != null) request['player'] = mediaPlayer;
+    if (volumePercent != null) request['volumePercent'] = volumePercent;
+    final message = await _exchange(computer, request);
+    if (message['type'] != 'oma.action.response' ||
+        message['version'] != protocolVersion ||
+        message['requestId'] != requestId) {
+      throw const FormatException(
+        'The computer returned an unexpected action response.',
+      );
+    }
+    if (message['ok'] != true) {
+      throw StateError(
+        _actionError(message['error'] as String? ?? 'action_failed'),
+      );
+    }
+    final data = message['data'];
+    return data is Map<String, dynamic> ? data : const <String, dynamic>{};
+  }
 
-    socket.listen(
-      (data) {
-        buffer += utf8.decode(data);
-        final messages = buffer.split('\n');
-        buffer = messages.removeLast();
-        for (final rawMessage in messages) {
-          if (rawMessage.trim().isEmpty) continue;
-          final message = jsonDecode(rawMessage) as Map<String, dynamic>;
-          if (message['type'] != 'oma.action.response' ||
-              message['requestId'] != requestId) {
-            continue;
-          }
-          if (message['ok'] == true) {
-            completer.complete();
-          } else {
-            completer.completeError(
-              StateError(
-                _actionError(message['error'] as String? ?? 'action_failed'),
-              ),
-            );
-          }
-          socket.destroy();
-          return;
-        }
-      },
-      onError: (Object error, StackTrace stackTrace) {
-        if (!completer.isCompleted) completer.completeError(error, stackTrace);
-      },
+  Future<void> revokePairing(
+    DiscoveredComputer computer, {
+    required String token,
+  }) async {
+    final message = await _exchange(computer, {
+      'type': 'oma.pair.revoke',
+      'version': protocolVersion,
+      'token': token,
+    });
+    if (message['type'] != 'oma.pair.revoke.response' ||
+        message['version'] != protocolVersion ||
+        message['ok'] != true) {
+      throw StateError(
+        _actionError(message['error'] as String? ?? 'action_failed'),
+      );
+    }
+  }
+
+  Future<Map<String, dynamic>> _exchange(
+    DiscoveredComputer computer,
+    Map<String, Object?> request,
+  ) async {
+    final fingerprint = computer.tlsFingerprint;
+    if (fingerprint == null || fingerprint.length != 64) {
+      throw StateError(
+        'This computer needs to be paired again to verify its identity.',
+      );
+    }
+    final socket = await SecureSocket.connect(
+      computer.address,
+      computer.port,
+      timeout: _connectTimeout,
+      context: SecurityContext(withTrustedRoots: false),
+      onBadCertificate: (certificate) =>
+          crypto.sha256.convert(certificate.der).toString() == fingerprint,
     );
-
-    socket.write(
-      '${jsonEncode({'type': 'oma.action.request', 'version': 1, 'requestId': requestId, 'token': token, 'action': action})}\n',
-    );
-
-    return completer.future.timeout(const Duration(seconds: 5));
+    try {
+      socket.write('${jsonEncode(request)}\n');
+      await socket.flush();
+      final line = await utf8.decoder
+          .bind(socket)
+          .transform(const LineSplitter())
+          .first
+          .timeout(_responseTimeout);
+      if (line.length > 16_384) {
+        throw const FormatException('Response is too large.');
+      }
+      final decoded = jsonDecode(line);
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException(
+          'The computer returned an invalid response.',
+        );
+      }
+      return decoded;
+    } finally {
+      socket.destroy();
+    }
   }
 }
