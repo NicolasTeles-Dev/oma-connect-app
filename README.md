@@ -4,9 +4,9 @@ Oma Connect is the Android companion app for the Oma Connect Omarchy plugin.
 It helps you connect to your desktop on the local network and control common
 desktop tasks from your phone.
 
-The Omarchy plugin is the open-source component. The companion app is currently
-Android-only, is distributed separately, and is not currently open source. There
-is no iOS app.
+The companion app is Android-only and is maintained separately from the Omarchy
+plugin. There is no iOS app. The app source repository is
+[NicolasTeles-Dev/oma-connect-app](https://github.com/NicolasTeles-Dev/oma-connect-app).
 
 ## What you can do
 
@@ -17,6 +17,8 @@ is no iOS app.
 - Manually send plain text between the phone and desktop clipboard (up to 8 KB).
 - Reconnect after a local network address change and remove a saved pairing,
   revoking the desktop token when the desktop is reachable.
+- Choose and save one of seven app themes from the **Settings** tab:
+  Tokyo Night, Catppuccin, Everforest, Gruvbox, Nord, Osaka Jade, or Latte.
 
 ## Requirements
 

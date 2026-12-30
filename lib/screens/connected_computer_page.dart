@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/discovered_computer.dart';
 import '../widgets/omarchy_surface_background.dart';
+import 'settings_page.dart';
 
 class ConnectedComputerPage extends StatelessWidget {
   const ConnectedComputerPage({
@@ -396,6 +397,26 @@ class ConnectedComputerPage extends StatelessWidget {
             ],
           ),
         ),
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: 0,
+        onDestinationSelected: (index) {
+          if (index == 1) {
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const SettingsPage()),
+            );
+          }
+        },
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.devices_outlined),
+            label: 'Connection',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.settings_outlined),
+            label: 'Settings',
+          ),
+        ],
       ),
     );
   }

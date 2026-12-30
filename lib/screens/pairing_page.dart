@@ -11,6 +11,7 @@ import '../services/discovery_service.dart';
 import '../services/pairing_storage.dart';
 import '../widgets/omarchy_surface_background.dart';
 import 'connected_computer_page.dart';
+import 'settings_page.dart';
 
 String _formatFingerprint(String? fingerprint) {
   if (fingerprint == null || fingerprint.length != 64) return 'Unavailable';
@@ -712,6 +713,26 @@ class _PairingPageState extends State<PairingPage> with WidgetsBindingObserver {
             ],
           ),
         ),
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: 0,
+        onDestinationSelected: (index) {
+          if (index == 1) {
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const SettingsPage()),
+            );
+          }
+        },
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.devices_outlined),
+            label: 'Connection',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.settings_outlined),
+            label: 'Settings',
+          ),
+        ],
       ),
     );
   }
